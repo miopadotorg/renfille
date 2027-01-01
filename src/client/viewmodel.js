@@ -57,6 +57,8 @@ export class Viewmodel {
     const glove = new THREE.MeshStandardMaterial({ color: '#2a2f36', roughness: 0.68, normalMap: fabricNormal() });
     const sleeve = new THREE.MeshStandardMaterial({ color: '#3f5168', roughness: 0.9, normalMap: fabricNormal() });
     const band = new THREE.MeshStandardMaterial({ color: '#39c6ff', emissive: '#39c6ff', emissiveIntensity: 0.4 });
+    const pad = new THREE.MeshStandardMaterial({ color: '#181c21', roughness: 0.5, metalness: 0.25 });
+    const Y = new THREE.Vector3(0, 1, 0);
     // side: +1 for the right hand, -1 for the left.
     const limb = (hand, elbow, side) => {
       const g = new THREE.Group();
@@ -64,28 +66,56 @@ export class Viewmodel {
       const to = new THREE.Vector3(...elbow);
       const dir = to.clone().sub(from);
       const len = dir.length();
-      const fore = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.046, len, 10), sleeve);
-      fore.position.copy(from).addScaledVector(dir, 0.5);
-      fore.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.clone().normalize());
-      g.add(fore);
-      const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.037, 0.039, 0.03, 10), band);
-      cuff.position.copy(from).addScaledVector(dir, 0.16);
-      cuff.quaternion.copy(fore.quaternion);
-      g.add(cuff);
-      const piece = (w, h, d, x, y, z, rz = 0) => {
-        const m = new THREE.Mesh(new RoundedBoxGeometry(w, h, d, 2, Math.min(w, h, d) * 0.4), glove);
-        m.position.copy(from).add(new THREE.Vector3(x, y, z));
-        m.rotation.z = rz;
+      const along = dir.clone().normalize();
+      const add = (geo, material, position) => {
+        const m = new THREE.Mesh(geo, material);
+        m.position.copy(position);
         g.add(m);
+        return m;
       };
-      piece(0.056, 0.06, 0.092, side * 0.012, -0.004, 0.004);
-      // Four fingers curling under the weapon, and the thumb over the top.
-      for (let i = 0; i < 4; i++) {
-        const z = -0.034 + i * 0.022;
-        piece(0.046, 0.019, 0.019, -side * 0.012, -0.034, z, side * 0.18);
-        piece(0.018, 0.034, 0.018, -side * 0.036, -0.018, z, -side * 0.15);
+      // The sleeve widens towards the elbow and bunches into folds.
+      const profile = [];
+      for (let i = 0; i <= 60; i++) {
+        const t = i / 60;
+        const fold = Math.sin(t * 46) * 0.0022 * Math.sin(t * Math.PI) + Math.sin(t * 19 + side) * 0.0018;
+        profile.push(new THREE.Vector2(0.029 + t * 0.019 + fold, t * len));
       }
-      piece(0.022, 0.022, 0.062, -side * 0.026, 0.026, -0.02, side * 0.3);
+      const sleeveMesh = add(new THREE.LatheGeometry(profile, 36), sleeve, from);
+      sleeveMesh.quaternion.setFromUnitVectors(Y, along);
+      // Cuff strap, team band and a wrist watch or buckle.
+      for (const [at, r, h, material] of [[0.012, 0.0345, 0.026, glove], [0.15, 0.0385, 0.022, band], [0.06, 0.0345, 0.012, pad]]) {
+        const ring = add(new THREE.CylinderGeometry(r, r + 0.001, h, 36), material, from.clone().addScaledVector(dir, at));
+        ring.quaternion.copy(sleeveMesh.quaternion);
+      }
+      const at = (x, y, z) => from.clone().add(new THREE.Vector3(x, y, z));
+      const block = (w, h, d, x, y, z, rz = 0, material = glove) => {
+        const m = add(new RoundedBoxGeometry(w, h, d, 4, Math.min(w, h, d) * 0.45), material, at(x, y, z));
+        m.rotation.z = rz;
+      };
+      // One bone of a finger, from point to point.
+      const bone = (a, b, r, material = glove) => {
+        const p = at(...a);
+        const q = at(...b);
+        const m = add(new THREE.CapsuleGeometry(r, p.distanceTo(q), 6, 14), material, p.clone().lerp(q, 0.5));
+        m.quaternion.setFromUnitVectors(Y, q.sub(p).normalize());
+      };
+      block(0.05, 0.058, 0.086, side * 0.014, -0.004, 0.004);
+      block(0.014, 0.03, 0.074, side * 0.04, 0.004, 0.0, 0, pad);
+      // Four fingers curling under the weapon, each in three joints.
+      for (let i = 0; i < 4; i++) {
+        const z = -0.033 + i * 0.022;
+        const r = i === 3 ? 0.0086 : 0.0096;
+        const knuckle = [side * 0.022, -0.024, z];
+        const middle = [-side * 0.008, -0.04, z - 0.002];
+        const tip = [-side * 0.034, -0.03, z - 0.003];
+        const end = [-side * 0.039, -0.008, z - 0.003];
+        bone(knuckle, middle, r);
+        bone(middle, tip, r * 0.94);
+        bone(tip, end, r * 0.88);
+        add(new THREE.SphereGeometry(r * 1.06, 14, 10), pad, at(side * 0.027, -0.019, z));
+      }
+      bone([side * 0.012, 0.012, 0.022], [-side * 0.012, 0.032, -0.004], 0.0115);
+      bone([-side * 0.012, 0.032, -0.004], [-side * 0.032, 0.028, -0.036], 0.0102);
       return g;
     };
     const u = gun.userData;
