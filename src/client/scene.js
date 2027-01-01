@@ -7,7 +7,7 @@ import { Mirrors } from './mirrors.js';
 import { material, textSprite, softSprite, wearMap } from './textures.js';
 import { makeRng } from '../core/math.js';
 import { mergeByMaterial } from './merge.js';
-import { environmentFrom, lightCone, Weather } from './atmosphere.js';
+import { environmentFrom, lightCone } from './atmosphere.js';
 
 // A box with world-space UVs and darker vertices near the floor.
 function boxGeometry(b, scale, fit) {
@@ -490,8 +490,6 @@ export function buildLevel(map, renderer, photo = null) {
     if (l.y < 2.7) root.add(lightCone(l.x, l.y + 0.2, l.z, l.color, 1.5, 0.12));
   }
 
-  const weather = new Weather(theme, map);
-  root.add(weather.root);
 
   return {
     root,
@@ -504,9 +502,8 @@ export function buildLevel(map, renderer, photo = null) {
     rotation,
     sunDir,
     mirrors,
-    update(t, dt = 0, eye = null) {
+    update(t) {
       for (const fn of anim) fn(t);
-      if (eye) weather.update(dt, t, eye);
     },
     dispose() {
       env.dispose();

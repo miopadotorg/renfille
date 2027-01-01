@@ -1,4 +1,4 @@
-// Particles, tracers, decals, smoke, explosions, grenades, flags and snowfall.
+// Impact debris, tracers, decals, smoke, explosions, grenades and flags.
 import * as THREE from 'three';
 import { softSprite, flashSprite, holeSprite } from './textures.js';
 import { grenadeModel, buildGun } from './guns.js';
@@ -63,17 +63,8 @@ export class Effects {
 
     this.dummy = new THREE.Object3D();
     this.color = new THREE.Color();
-    if (theme.snowfall) this.initSnow(map);
-  }
-
-  initSnow(map) {
-    const n = 1400;
-    const pos = new Float32Array(n * 3);
-    for (let i = 0; i < n; i++) pos.set([rand(-map.halfW, map.halfW), rand(0, 12), rand(-map.halfD, map.halfD)], i * 3);
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    this.snow = new THREE.Points(g, new THREE.PointsMaterial({ size: 0.07, map: this.puffTex, transparent: true, depthWrite: false, opacity: 0.9 }));
-    this.root.add(this.snow);
+    // The graphics card particles, set by the game.
+    this.sim = null;
   }
 
   particle(x, y, z, vx, vy, vz, color, size, life, gravity = 12, bounce = true) {
@@ -127,7 +118,9 @@ export class Effects {
         this.particle(at.x, at.y, at.z, n.x * 4 + rand(-3, 3), n.y * 4 + rand(-1, 3), n.z * 4 + rand(-3, 3), '#ffd36b', 0.018, rand(0.08, 0.22));
       }
       this.sprite(this.glowTex, at, { size: 0.18, life: 0.06, additive: true });
+      this.sim?.burst('spark', at, n, 260, 7);
     }
+    this.sim?.burst('chip', at, n, metal ? 60 : 180, 3.2);
     this.sprite(this.puffTex, { x: at.x + n.x * 0.05, y: at.y + n.y * 0.05, z: at.z + n.z * 0.05 }, { size: 0.12, grow: 1.1, life: 0.45, color: dust, opacity: 0.55 });
     this.decal(at, n);
   }
@@ -165,6 +158,8 @@ export class Effects {
 
   explosion(at, radius) {
     this.light(at, '#ff9a40', 60, 0.35);
+    this.sim?.burst('spark', at, null, 2000, 15);
+    this.sim?.burst('chip', at, null, 2000, 11);
     this.sprite(this.flashTex, { x: at.x, y: at.y + 0.5, z: at.z }, { size: radius * 0.4, grow: radius * 2.8, life: 0.12, additive: true });
     for (let i = 0; i < 9; i++) {
       this.sprite(this.glowTex, { x: at.x + rand(-1, 1), y: at.y + rand(0, 1.2), z: at.z + rand(-1, 1) }, {
@@ -395,18 +390,6 @@ export class Effects {
     for (const l of this.lights) {
       l.t = Math.max(0, l.t - dt);
       l.light.intensity = l.power * (l.t / l.dur);
-    }
-
-    if (this.snow && cameraPos) {
-      const a = this.snow.geometry.attributes.position;
-      const t = performance.now() * 0.001;
-      for (let i = 0; i < a.count; i++) {
-        let y = a.getY(i) - dt * (0.9 + (i % 5) * 0.12);
-        if (y < 0) y += 12;
-        a.setY(i, y);
-        a.setX(i, a.getX(i) + Math.sin(t + i) * dt * 0.25);
-      }
-      a.needsUpdate = true;
     }
   }
 

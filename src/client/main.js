@@ -6,6 +6,7 @@ import { buildLevel } from './scene.js';
 import { SoldierModel, Corpse } from './characters.js';
 import { Viewmodel } from './viewmodel.js';
 import { Effects } from './effects.js';
+import { ParticleSim } from './particles.js';
 import { Audio } from './audio.js';
 import { Input } from './input.js';
 import { Hud } from './hud.js';
@@ -206,6 +207,7 @@ class Game {
           this.post.setLevel(this.level, this.match.map, this.effects.lights);
         }
       }
+      if (this.match && this.effects) this.makeParticles();
     }
     this.resize();
   }
@@ -245,6 +247,18 @@ class Game {
   // Settings give a horizontal field of view; three.js wants vertical.
   baseFov() {
     return (2 * Math.atan(Math.tan((store.settings.fov * Math.PI) / 360) * (9 / 16)) * 180) / Math.PI;
+  }
+
+  // The particle budget follows the graphics level.
+  makeParticles() {
+    const side = { low: 64, medium: 96, high: 160, ultra: 256 }[this.quality()];
+    if (this.particles?.side !== side) {
+      this.particles?.dispose();
+      this.particles = new ParticleSim(this.renderer, side);
+      this.scene.add(this.particles.root);
+    }
+    this.particles.setLevel(this.match.map);
+    if (this.effects) this.effects.sim = this.particles;
   }
 
   // Texture size for the current settings.
@@ -342,6 +356,7 @@ class Game {
     this.effects?.dispose();
     this.effects = new Effects(this.scene, match.map.theme, match.map);
     this.post?.setLevel(this.level, match.map, this.effects.lights);
+    this.makeParticles();
     for (const m of this.models) this.scene.remove(m.root);
     for (const c of this.corpses) this.scene.remove(c.group);
     this.corpses = [];
@@ -1104,6 +1119,7 @@ class Game {
     this.effects.syncBarrages(match.barrages);
     this.effects.syncDrops(match.drops, this.clock);
     this.effects.update(fdt, this.camera.position);
+    this.particles.update(fdt, this.camera.position);
 
     const look = this.input.takeLook();
     const ghost = this.replay ? this.replay.ghosts[this.replay.killer] : null;
