@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { material, textSprite, softSprite } from './textures.js';
 import { makeRng } from '../core/math.js';
+import { mergeByMaterial } from './merge.js';
 
 // A box with world-space UVs and darker vertices near the floor.
 function boxGeometry(b, scale, fit) {
@@ -64,7 +65,12 @@ function cylinderGeometry(b, scale) {
   return g;
 }
 
-const plain = (color, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.8, ...extra });
+const plainCache = new Map();
+const plain = (color, extra = {}) => {
+  const key = color + JSON.stringify(extra);
+  if (!plainCache.has(key)) plainCache.set(key, new THREE.MeshStandardMaterial({ color, roughness: 0.8, ...extra }));
+  return plainCache.get(key);
+};
 
 function mesh(geo, mat, x, y, z, parent, cast = true) {
   const m = new THREE.Mesh(geo, mat);
@@ -118,6 +124,7 @@ const DECOR = {
     const mat = new THREE.MeshStandardMaterial({ color: '#2a7f93', roughness: 0.05, metalness: 0.6, transparent: true, opacity: 0.85 });
     const m = mesh(new THREE.CircleGeometry(d.r, 32), mat, d.x, d.y, d.z, root, false);
     m.rotation.x = -Math.PI / 2;
+    m.userData.keep = true;
     anim.push((t) => (m.position.y = d.y + Math.sin(t * 1.7) * 0.012));
   },
   finial(d, root) {
@@ -183,6 +190,7 @@ const DECOR = {
     const bowl = mesh(new THREE.SphereGeometry(1.3, 20, 10, 0, Math.PI * 2, 0, 0.9), plain('#dfe5ec', { side: THREE.DoubleSide }), 0, 0, 1.2, dish);
     bowl.rotation.x = -Math.PI / 2;
     const tip = mesh(new THREE.SphereGeometry(0.14, 8, 8), new THREE.MeshStandardMaterial({ color: '#300', emissive: '#ff2a2a', emissiveIntensity: 3 }), d.x, d.y + d.h + 0.1, d.z, root, false);
+    tip.userData.keep = true;
     anim.push((t) => {
       dish.rotation.y = t * 0.35;
       tip.visible = t % 1.6 < 0.8;
@@ -197,6 +205,7 @@ const DECOR = {
         d.x + u * d.len, d.y - (0.25 - u * u) * 2.4, d.z, root, false);
       m.rotation.x = Math.PI;
       m.scale.z = 0.08;
+      m.userData.keep = true;
       flags.push(m);
     }
     anim.push((t) => flags.forEach((f, i) => (f.rotation.z = Math.sin(t * 2.4 + i) * 0.14)));
@@ -341,7 +350,9 @@ export function buildLevel(map) {
   }
   if (blobs.length) root.add(new THREE.Mesh(mergeGeometries(blobs), contact));
 
-  for (const d of map.decor) DECOR[d.type]?.(d, root, anim);
+  const decor = new THREE.Group();
+  for (const d of map.decor) DECOR[d.type]?.(d, decor, anim);
+  root.add(mergeByMaterial(decor));
   backdrop(map, root);
 
   const sky = skyDome(theme);

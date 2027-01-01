@@ -215,6 +215,55 @@ details summary { cursor: pointer; padding: 6px 0; font-weight: 700; }
 .stats span { font-size: 11px; opacity: 0.6; }
 .final { text-align: center; font-size: 28px; margin: 0 0 10px; }
 
+/* Touch controls */
+#touch { position: fixed; inset: 0; z-index: 4; touch-action: none; }
+#touch button {
+  position: absolute; width: 62px; height: 62px; border-radius: 50%; padding: 0; font-size: 11px; font-weight: 700; text-transform: uppercase;
+  background: rgba(10, 16, 24, 0.45); border: 1.5px solid rgba(255, 255, 255, 0.35); touch-action: none;
+}
+#touch button.on { background: rgba(57, 198, 255, 0.5); }
+#touch .t-fire { right: 26px; bottom: 92px; width: 88px; height: 88px; background: rgba(255, 70, 50, 0.4); }
+#touch .t-ads { right: 128px; bottom: 132px; }
+#touch .t-jump { right: 24px; bottom: 196px; }
+#touch .t-crouch { right: 128px; bottom: 56px; }
+#touch .t-reload { right: 200px; bottom: 96px; width: 54px; height: 54px; }
+#touch .t-swap { right: 200px; bottom: 30px; width: 54px; height: 54px; }
+#touch .t-grenade { right: 100px; bottom: 204px; width: 52px; height: 52px; }
+#touch .t-tactical { right: 164px; bottom: 192px; width: 52px; height: 52px; }
+#touch .t-melee { right: 24px; bottom: 268px; width: 52px; height: 52px; }
+#touch .t-use { right: 92px; bottom: 268px; width: 52px; height: 52px; }
+#touch .t-fire2 { left: 22px; top: 44%; }
+#touch .t-pause, #touch .t-order, #touch .t-score { top: 10px; width: 44px; height: 34px; border-radius: 6px; font-size: 10px; }
+#touch .t-pause { left: 142px; }
+#touch .t-order { left: 192px; }
+#touch .t-score { left: 242px; }
+body:not(.can-take) #touch .t-use { display: none; }
+.stick { position: absolute; width: 124px; height: 124px; margin: -62px 0 0 -62px; border-radius: 50%; border: 2px solid rgba(255, 255, 255, 0.3); pointer-events: none; }
+.stick i { position: absolute; left: 36px; top: 36px; width: 52px; height: 52px; border-radius: 50%; background: rgba(255, 255, 255, 0.4); }
+.touch #minimap { width: 120px; height: 120px; left: 10px; top: 10px; }
+.touch #feed { right: 10px; top: 8px; font-size: 11px; }
+.touch #vitals { left: 50%; transform: translateX(-50%); bottom: 8px; width: 200px; }
+.touch #order, .touch #radio, .touch #kit { display: none; }
+.touch #ammo { right: auto; left: 12px; bottom: 8px; text-align: left; }
+.touch #streaks { display: flex; left: 50%; bottom: 62px; transform: translateX(-50%); pointer-events: auto; z-index: 5; }
+.touch #streaks div:not(.ready) { display: none; }
+.touch #killcam small { display: none; }
+@media (orientation: portrait) {
+  .touch #hud::after {
+    content: 'Turn your device sideways'; position: absolute; left: 0; right: 0; top: 34%; text-align: center; font-weight: 800; font-size: 18px;
+  }
+}
+@media (max-height: 520px) {
+  .panel { padding: 12px 14px; }
+  #menu .panel { height: calc(100vh - 12px); }
+  h1 { font-size: 22px; }
+  nav { margin-top: 6px; }
+  .card img { display: none; }
+  #menu button.start { position: sticky; bottom: 0; z-index: 2; padding: 8px; font-size: 17px; }
+  .touch #touch button { zoom: 0.82; }
+  #banner { top: 12%; }
+}
+
 @media (max-width: 900px) {
   .grid.modes, .grid.maps, .grid.guns, .controls { grid-template-columns: 1fr 1fr; }
   .row { grid-template-columns: 1fr; gap: 0; }

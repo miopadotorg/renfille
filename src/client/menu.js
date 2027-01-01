@@ -47,6 +47,7 @@ const SETTINGS_FORM = [
   check('toggleAds', 'Click to toggle aiming'),
   check('toggleCrouch', 'Press to toggle crouch'),
   check('killcam', 'Killcam'),
+  check('autoFire', 'Touch: fire when on target'),
   check('announcer', 'Voice announcer'),
   check('hrtf', '3D headphone audio'),
   check('showFps', 'Show frame rate'),
@@ -133,7 +134,7 @@ export class Menu {
 
   controlsHtml() {
     return `<div class="controls">${CONTROLS.map(([k, v]) => `<div><kbd>${k}</kbd><span>${v}</span></div>`).join('')}</div>
-      <p class="note">A standard gamepad works too: sticks to move and look, triggers to aim and fire.</p>`;
+      <p class="note">A standard gamepad works too: sticks to move and look, triggers to aim and fire. On phones, use the on-screen stick and buttons, and tap a streak to use it.</p>`;
   }
 
   chips(key, options) {

@@ -2,6 +2,7 @@
 // sits at the origin. userData holds the muzzle, sight height and moving parts.
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+import { mergeByMaterial } from './merge.js';
 
 const mats = {};
 function mat(color, metalness = 0.6, roughness = 0.42) {
@@ -195,7 +196,21 @@ const builders = {
   },
 };
 
+const templates = new Map();
+const MOVING = ['mag', 'pump', 'bolt', 'slide'];
+
+// Each variant is assembled once; copies share its geometry.
 export function buildGun(id, attach = {}) {
+  const key = id + JSON.stringify(attach);
+  if (!templates.has(key)) templates.set(key, assemble(id, attach));
+  const { group, info } = templates.get(key);
+  const g = group.clone(true);
+  g.userData = { ...info };
+  for (const part of MOVING) if (info[part]) g.userData[part] = g.getObjectByName(part);
+  return g;
+}
+
+function assemble(id, attach) {
   const g = new THREE.Group();
   const info = (builders[id] || builders.harrier)(g, attach);
   if (attach.muzzle === 'suppressor') {
@@ -211,8 +226,9 @@ export function buildGun(id, attach = {}) {
   if (attach.grip === 'foregrip' && info.fore !== null) {
     box(g, 0.032, 0.095, 0.036, POLY(), 0, -0.045, info.fore + 0.02, -0.12);
   }
-  g.userData = { id, ...info };
-  return g;
+  for (const part of MOVING) if (info[part]) info[part].name = part;
+  mergeByMaterial(g);
+  return { group: g, info: { id, ...info } };
 }
 
 export function grenadeModel(kind) {

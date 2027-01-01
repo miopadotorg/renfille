@@ -28,6 +28,8 @@ export class Input {
     this.usingPad = false;
     this.onAction = () => {};
     this.requireLock = true;
+    this.touch = null;
+    this.usingTouch = false;
 
     window.addEventListener('keydown', (e) => {
       if (!this.active) return;
@@ -41,7 +43,7 @@ export class Input {
     window.addEventListener('keyup', (e) => this.keys.delete(e.code));
     window.addEventListener('mousedown', (e) => {
       // The first click only captures the mouse.
-      if (!this.active || (this.requireLock && !document.pointerLockElement)) return;
+      if (!this.active || this.usingTouch || (this.requireLock && !document.pointerLockElement)) return;
       e.preventDefault();
       this.usingPad = false;
       this.buttons.add(e.button);
@@ -160,6 +162,19 @@ export class Input {
       cmd.fire ||= !!p[7];
       cmd.sprint ||= !!p[10];
       cmd.melee ||= !!p[11];
+    }
+    const t = this.touch;
+    if (t && this.usingTouch) {
+      const has = (n) => t.held.has(n) || this.latch.has('Touch:' + n);
+      if (t.mx || t.mz) {
+        cmd.mx = t.mx;
+        cmd.mz = t.mz;
+      }
+      cmd.sprint ||= t.sprint;
+      cmd.ads ||= t.ads;
+      cmd.crouch ||= t.crouch;
+      for (const n of ['jump', 'reload', 'use', 'grenade', 'tactical', 'melee']) cmd[n] ||= has(n);
+      cmd.fire ||= has('fire') || this.autoFiring;
     }
     // Aiming or firing cancels sprint.
     if (cmd.ads || cmd.fire) cmd.sprint = false;

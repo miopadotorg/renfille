@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { softSprite, flashSprite, holeSprite } from './textures.js';
 import { grenadeModel, buildGun } from './guns.js';
 
+let textures = null;
 const MAX_PARTICLES = 900;
 const MAX_DECALS = 220;
 const rand = (a, b) => a + Math.random() * (b - a);
@@ -22,9 +23,15 @@ export class Effects {
     this.pMesh.setColorAt(0, new THREE.Color());
     this.root.add(this.pMesh);
 
+    textures ||= {
+      hole: holeSprite(),
+      puff: softSprite('rgba(255,255,255,0.95)', 'rgba(255,255,255,0)', true),
+      glow: softSprite('rgba(255,240,200,1)', 'rgba(255,120,30,0)'),
+      flash: flashSprite(),
+    };
     this.decals = new THREE.InstancedMesh(
       new THREE.PlaneGeometry(0.13, 0.13),
-      new THREE.MeshBasicMaterial({ map: holeSprite(), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }),
+      new THREE.MeshBasicMaterial({ map: textures.hole, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }),
       MAX_DECALS,
     );
     this.decals.count = 0;
@@ -36,9 +43,9 @@ export class Effects {
     this.tracerGeo = new THREE.BoxGeometry(1, 1, 1);
     this.tracerGeo.translate(0, 0, 0.5);
 
-    this.puffTex = softSprite('rgba(255,255,255,0.95)', 'rgba(255,255,255,0)', true);
-    this.glowTex = softSprite('rgba(255,240,200,1)', 'rgba(255,120,30,0)');
-    this.flashTex = flashSprite();
+    this.puffTex = textures.puff;
+    this.glowTex = textures.glow;
+    this.flashTex = textures.flash;
     this.sprites = [];
     this.smokes = new Map();
     this.grenades = new Map();

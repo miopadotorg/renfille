@@ -231,7 +231,9 @@ export class Hud {
       else if (weapon.mag === 0 && weapon.reserve === 0) hint = 'No ammo · press 2';
       else if (weapon.mag <= weapon.def.mag * 0.2) hint = 'R to reload';
       const drop = viewer.alive && match.dropNear(viewer);
-      if (drop && !viewer.weapons.some((w) => w.def.id === drop.weapon)) hint = `E · Pick up ${weaponName(drop.weapon)}`;
+      const canTake = !!drop && !viewer.weapons.some((w) => w.def.id === drop.weapon);
+      document.body.classList.toggle('can-take', canTake);
+      if (canTake) hint = `${document.body.classList.contains('touch') ? 'Take' : 'E · Pick up'} ${weaponName(drop.weapon)}`;
       this.set('hint', hint);
     }
     this.set('streaks', STREAKS.map((s, i) => {

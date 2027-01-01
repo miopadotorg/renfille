@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { buildGun } from './guns.js';
+import { mergeByMaterial } from './merge.js';
 import { damp, clamp, wrapAngle } from '../core/math.js';
 
 export const TEAM_COLORS = ['#39c6ff', '#ff5a36'];
@@ -31,67 +32,80 @@ const joint = (parent, x, y, z) => {
   return g;
 };
 
+const templates = [null, null];
+const JOINTS = ['body', 'hips', 'spine', 'neck', 'arms', 'armL', 'armR', 'gunMount', 'hipL', 'kneeL', 'hipR', 'kneeR'];
+
+function assemble(team) {
+  const u = UNIFORM[team];
+  const std = (color, roughness = 0.85, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness, ...extra });
+  const cloth = std(u.cloth);
+  const vest = std(u.vest, 0.7);
+  const skin = std(u.skin, 0.65);
+  const helmet = std(u.helmet, 0.5, { metalness: 0.25 });
+  const boot = std('#23211f', 0.7);
+  const accent = std(TEAM_COLORS[team], 0.4, { emissive: TEAM_COLORS[team], emissiveIntensity: 0.55 });
+
+  const named = (node, name) => {
+    node.name = name;
+    return node;
+  };
+  const root = new THREE.Group();
+  const body = named(joint(root, 0, 0, 0), 'body');
+  const hips = named(joint(body, 0, 0.93, 0), 'hips');
+  add(hips, rbox(0.38, 0.2, 0.24), vest, 0, 0, 0);
+
+  const spine = named(joint(hips, 0, 0.08, 0), 'spine');
+  add(spine, rbox(0.44, 0.5, 0.25, 0.08), cloth, 0, 0.27, 0);
+  add(spine, rbox(0.47, 0.34, 0.3, 0.05), vest, 0, 0.27, 0);
+  for (const x of [-0.13, 0, 0.13]) add(spine, rbox(0.1, 0.13, 0.07), vest, x, 0.15, -0.17);
+  add(spine, rbox(0.3, 0.3, 0.12), helmet, 0, 0.3, 0.2);
+  add(spine, rbox(0.14, 0.035, 0.02, 0.005), accent, 0, 0.4, -0.157);
+
+  const neck = named(joint(spine, 0, 0.54, 0), 'neck');
+  add(neck, rbox(0.22, 0.24, 0.23, 0.08), skin, 0, 0.13, 0);
+  add(neck, rbox(0.29, 0.15, 0.3, 0.075), helmet, 0, 0.24, 0.005);
+  add(neck, rbox(0.31, 0.03, 0.32, 0.012), helmet, 0, 0.175, 0.005);
+  add(neck, rbox(0.21, 0.05, 0.03, 0.012), accent, 0, 0.14, -0.118);
+  add(neck, rbox(0.23, 0.08, 0.1, 0.03), vest, 0, 0.04, -0.08);
+
+  // Arms reach forward to hold the weapon; the whole assembly pitches with aim.
+  const arms = named(joint(spine, 0, 0.42, 0), 'arms');
+  const arm = (side, upperRot, foreRot) => {
+    const shoulder = joint(arms, side * 0.27, 0, 0);
+    shoulder.rotation.set(...upperRot);
+    add(shoulder, rbox(0.13, 0.31, 0.13, 0.05), cloth, 0, -0.13, 0);
+    add(shoulder, rbox(0.145, 0.07, 0.145, 0.02), accent, 0, -0.08, 0);
+    const e = joint(shoulder, 0, -0.28, 0);
+    e.rotation.set(...foreRot);
+    add(e, rbox(0.11, 0.3, 0.11, 0.045), cloth, 0, -0.13, 0);
+    add(e, rbox(0.09, 0.1, 0.09, 0.035), boot, 0, -0.3, 0);
+    return shoulder;
+  };
+  named(arm(1, [0.62, 0, -0.2], [1.15, 0, -0.38]), 'armR');
+  named(arm(-1, [1.05, 0, 0.5], [0.62, 0, 0.5]), 'armL');
+  named(joint(arms, 0.12, -0.12, -0.3), 'gunMount');
+
+  const leg = (side, suffix) => {
+    const hip = named(joint(hips, side * 0.12, -0.05, 0), 'hip' + suffix);
+    add(hip, rbox(0.17, 0.46, 0.18, 0.06), cloth, 0, -0.2, 0);
+    const knee = named(joint(hip, 0, -0.43, 0), 'knee' + suffix);
+    add(knee, rbox(0.145, 0.42, 0.155, 0.05), cloth, 0, -0.19, 0);
+    add(knee, rbox(0.12, 0.1, 0.06, 0.025), vest, 0, -0.01, -0.09);
+    add(knee, rbox(0.165, 0.11, 0.27, 0.045), boot, 0, -0.4, -0.045);
+  };
+  leg(-1, 'L');
+  leg(1, 'R');
+  return mergeByMaterial(root);
+}
+
 export class SoldierModel {
   constructor(team) {
-    const u = UNIFORM[team];
-    const std = (color, roughness = 0.85, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness, ...extra });
-    const cloth = std(u.cloth);
-    const vest = std(u.vest, 0.7);
-    const skin = std(u.skin, 0.65);
-    const helmet = std(u.helmet, 0.5, { metalness: 0.25 });
-    const boot = std('#23211f', 0.7);
-    const accent = std(TEAM_COLORS[team], 0.4, { emissive: TEAM_COLORS[team], emissiveIntensity: 0.55 });
-    this.materials = [cloth, vest, skin, helmet, boot, accent];
-
-    this.root = new THREE.Group();
-    this.body = joint(this.root, 0, 0, 0);
-    this.hips = joint(this.body, 0, 0.93, 0);
-    add(this.hips, rbox(0.38, 0.2, 0.24), vest, 0, 0, 0);
-
-    this.spine = joint(this.hips, 0, 0.08, 0);
-    add(this.spine, rbox(0.44, 0.5, 0.25, 0.08), cloth, 0, 0.27, 0);
-    add(this.spine, rbox(0.47, 0.34, 0.3, 0.05), vest, 0, 0.27, 0);
-    for (const x of [-0.13, 0, 0.13]) add(this.spine, rbox(0.1, 0.13, 0.07), vest, x, 0.15, -0.17);
-    add(this.spine, rbox(0.3, 0.3, 0.12), helmet, 0, 0.3, 0.2);
-    add(this.spine, rbox(0.14, 0.035, 0.02, 0.005), accent, 0, 0.4, -0.157);
-
-    this.neck = joint(this.spine, 0, 0.54, 0);
-    add(this.neck, rbox(0.22, 0.24, 0.23, 0.08), skin, 0, 0.13, 0);
-    add(this.neck, rbox(0.29, 0.15, 0.3, 0.075), helmet, 0, 0.24, 0.005);
-    add(this.neck, rbox(0.31, 0.03, 0.32, 0.012), helmet, 0, 0.175, 0.005);
-    add(this.neck, rbox(0.21, 0.05, 0.03, 0.012), accent, 0, 0.14, -0.118);
-    add(this.neck, rbox(0.23, 0.08, 0.1, 0.03), vest, 0, 0.04, -0.08);
-
-    // Arms reach forward to hold the weapon; the whole assembly pitches with aim.
-    this.arms = joint(this.spine, 0, 0.42, 0);
-    const arm = (side, upperRot, elbow, foreRot) => {
-      const shoulder = joint(this.arms, side * 0.27, 0, 0);
-      shoulder.rotation.set(...upperRot);
-      add(shoulder, rbox(0.13, 0.31, 0.13, 0.05), cloth, 0, -0.13, 0);
-      add(shoulder, rbox(0.145, 0.07, 0.145, 0.02), accent, 0, -0.08, 0);
-      const e = joint(shoulder, 0, -0.28, 0);
-      e.rotation.set(...foreRot);
-      add(e, rbox(0.11, 0.3, 0.11, 0.045), cloth, 0, -0.13, 0);
-      add(e, rbox(0.09, 0.1, 0.09, 0.035), boot, 0, -0.3, 0);
-      return shoulder;
-    };
-    this.armR = arm(1, [0.62, 0, -0.2], 0, [1.15, 0, -0.38]);
-    this.armL = arm(-1, [1.05, 0, 0.5], 0, [0.62, 0, 0.5]);
-    this.gunMount = joint(this.arms, 0.12, -0.12, -0.3);
+    templates[team] ||= assemble(team);
+    this.root = templates[team].clone(true);
+    for (const name of JOINTS) this[name] = this.root.getObjectByName(name);
+    this.legL = { hip: this.hipL, knee: this.kneeL };
+    this.legR = { hip: this.hipR, knee: this.kneeR };
     this.guns = new Map();
-
-    const leg = (side) => {
-      const hip = joint(this.hips, side * 0.12, -0.05, 0);
-      add(hip, rbox(0.17, 0.46, 0.18, 0.06), cloth, 0, -0.2, 0);
-      const knee = joint(hip, 0, -0.43, 0);
-      add(knee, rbox(0.145, 0.42, 0.155, 0.05), cloth, 0, -0.19, 0);
-      add(knee, rbox(0.12, 0.1, 0.06, 0.025), vest, 0, -0.01, -0.09);
-      add(knee, rbox(0.165, 0.11, 0.27, 0.045), boot, 0, -0.4, -0.045);
-      return { hip, knee };
-    };
-    this.legL = leg(-1);
-    this.legR = leg(1);
-
     this.phase = 0;
     this.crouch = 0;
     this.moveAmp = 0;
@@ -159,10 +173,6 @@ export class SoldierModel {
       leg.hip.rotation.z = w * amp * side * 0.35;
       leg.knee.rotation.x = -Math.max(0, Math.cos(this.phase * 2.1) * dir) * amp * 1.5 - c * (dir > 0 ? 1.75 : 1.6) - air * 0.8 - 0.06;
     }
-  }
-
-  dispose() {
-    this.materials.forEach((m) => m.dispose());
   }
 }
 

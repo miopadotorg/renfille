@@ -17,6 +17,7 @@ import { Menu } from './menu.js';
 import { store, save } from './storage.js';
 import { Recorder, Replay } from './replay.js';
 import { Chatter } from './chatter.js';
+import { TouchControls, isTouchDevice } from './touch.js';
 import { weaponName } from './hud.js';
 
 const STEP = 1 / 60;
@@ -72,6 +73,9 @@ class Game {
     });
 
     this.input.onAction = (a) => this.action(a);
+    this.touch = null;
+    if (isTouchDevice() || params.has('touch')) this.enableTouch();
+    window.addEventListener('touchstart', () => this.enableTouch(), { passive: true, once: true });
     window.addEventListener('resize', () => this.resize());
     document.addEventListener('pointerlockchange', () => {
       if (!document.pointerLockElement && this.state === 'playing' && !this.noLock) this.pause();
@@ -85,6 +89,10 @@ class Game {
     });
     document.addEventListener('visibilitychange', () => {
       if (document.hidden && this.state === 'playing') this.pause();
+    });
+    window.addEventListener('pointerup', () => {
+      // Tapping during a killcam skips it.
+      if (this.replay && this.input.usingTouch) this.endReplay();
     });
     window.addEventListener('beforeunload', (e) => {
       if (this.state === 'playing' && !this.noLock) e.preventDefault();
@@ -105,6 +113,53 @@ class Game {
     document.getElementById('loading').hidden = true;
     this.last = performance.now();
     requestAnimationFrame((t) => this.frame(t));
+  }
+
+  enableTouch() {
+    if (this.touch) return;
+    this.touch = new TouchControls(this.input);
+    this.input.usingTouch = true;
+    this.noLock = true;
+    this.input.requireLock = false;
+    document.body.classList.add('touch');
+    // Phones start on the lighter graphics setting.
+    if (!store.touchTuned) {
+      store.touchTuned = true;
+      store.settings.quality = 'medium';
+      save();
+      this.applySettings('quality');
+    }
+    this.touch.show(this.state === 'playing');
+  }
+
+  // Gamepad and touch players get a gentle pull towards a target near the
+  // crosshair, and touch can fire automatically.
+  assist(dt) {
+    const input = this.input;
+    const me = this.me;
+    input.autoFiring = false;
+    if (!me?.alive || this.state !== 'playing' || !(input.usingTouch || input.usingPad)) return;
+    const eye = me.eye();
+    let best = null;
+    let bestOff = 0.12;
+    for (const s of this.match.soldiers) {
+      if (!s.alive || s.team === me.team) continue;
+      const want = anglesTo(eye, s.chest());
+      const off = Math.hypot(wrapAngle(want.yaw - input.yaw), want.pitch - input.pitch);
+      if (off < bestOff && this.match.canSee(eye, s.chest())) {
+        bestOff = off;
+        best = want;
+      }
+    }
+    if (best && (me.adsT > 0.3 || input.usingTouch)) {
+      const k = Math.min(1, dt * (input.usingTouch ? 3.2 : 1.8));
+      input.yaw += wrapAngle(best.yaw - input.yaw) * k;
+      input.pitch += (best.pitch - input.pitch) * k;
+    }
+    if (input.usingTouch && store.settings.autoFire && this.hud.enemyUnderCrosshair(this.match, me)) {
+      // Semi-automatics need the trigger released between shots.
+      input.autoFiring = me.weapon.def.auto || !me.prev.fire;
+    }
   }
 
   applySettings(key) {
@@ -169,6 +224,7 @@ class Game {
       if (this.level) {
         this.scene.remove(this.level.root);
         this.level.dispose();
+        this.level.sun.shadow.map?.dispose();
       }
       this.level = buildLevel(match.map);
       this.scene.add(this.level.root);
@@ -179,10 +235,7 @@ class Game {
     }
     this.effects?.dispose();
     this.effects = new Effects(this.scene, match.map.theme, match.map);
-    for (const m of this.models) {
-      this.scene.remove(m.root);
-      m.dispose();
-    }
+    for (const m of this.models) this.scene.remove(m.root);
     for (const c of this.corpses) this.scene.remove(c.group);
     this.corpses = [];
     this.models = match.soldiers.map((s) => {
@@ -860,6 +913,8 @@ class Game {
     const m = this.match;
     this.input.pollPad(dt);
     const running = this.state !== 'paused';
+    if (running) this.assist(dt);
+    this.touch?.show(this.state === 'playing' && !this.replay);
     if (running) {
       this.clock += dt;
       this.acc += dt;
@@ -907,7 +962,7 @@ class Game {
     const ghost = this.replay ? this.replay.ghosts[this.replay.killer] : null;
     this.showGun = ghost ? ghost.alive && !!ghost.weapon.def : !!me && me.alive && this.state !== 'ended';
     if (this.showGun) this.viewmodel.update(ghost || me, ghost ? fdt * this.replay.speed : fdt, ghost ? {} : look);
-    document.getElementById('clickme').hidden = !(this.state === 'playing' && !this.noLock && !document.pointerLockElement && !this.input.usingPad && !this.input.touch);
+    document.getElementById('clickme').hidden = !(this.state === 'playing' && !this.noLock && !document.pointerLockElement && !this.input.usingPad);
 
     if (!me) return;
     this.audio.setListener(this.camera.position, this.camera.rotation.y, this.camera.rotation.x);
