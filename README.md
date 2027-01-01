@@ -10,6 +10,8 @@ weapons, sound and music. There are no asset files and no server.
 
 - **4 modes:** Team Deathmatch, Domination, Hotzone, Last Squad (one life a round)
 - **3 hand-built maps:** Foundry (dusk steel works), Saltmarket (noon bazaar), Whiteout (arctic relay)
+- **Physically based materials:** every surface has colour, normal, occlusion,
+  roughness and metalness maps, lit by the sky around it
 - **Random arenas:** a seed builds a new map, in dusk, noon, snow or rainy neon
   night. The same seed always gives the same map, so you can share it
 - **7 weapons** with attachments, **6 perks**, frags, smoke, flash and a knife

@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { buildGun } from './guns.js';
 import { mergeByMaterial } from './merge.js';
+import { fabricNormal, wearMap } from './textures.js';
 import { damp, clamp, lerp, wrapAngle, makeRng } from '../core/math.js';
 
 export const TEAM_COLORS = ['#39c6ff', '#ff5a36'];
@@ -54,8 +55,8 @@ const joint = (parent, x, y, z) => {
 // Colour is painted into the vertices, so each joint draws in very few calls.
 function painter(team) {
   const mats = {
-    cloth: new THREE.MeshStandardMaterial({ vertexColors: true, map: weaveTexture(), roughness: 0.86 }),
-    gloss: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.22, metalness: 0.65 }),
+    cloth: new THREE.MeshStandardMaterial({ vertexColors: true, map: weaveTexture(), normalMap: fabricNormal(), roughness: 0.86 }),
+    gloss: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.3, roughnessMap: wearMap(), metalness: 0.75 }),
     glow: new THREE.MeshStandardMaterial({ color: TEAM_COLORS[team], emissive: TEAM_COLORS[team], emissiveIntensity: 0.8, roughness: 0.4 }),
   };
   const colored = new Map();

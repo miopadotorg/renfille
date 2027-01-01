@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { buildGun, grenadeModel } from './guns.js';
-import { flashSprite } from './textures.js';
+import { flashSprite, fabricNormal } from './textures.js';
 import { mergeByMaterial } from './merge.js';
 import { damp, clamp, lerp } from '../core/math.js';
 import { MELEE } from '../sim/weapons.js';
@@ -54,8 +54,8 @@ export class Viewmodel {
   }
 
   makeArms(gun) {
-    const glove = new THREE.MeshStandardMaterial({ color: '#2a2f36', roughness: 0.75 });
-    const sleeve = new THREE.MeshStandardMaterial({ color: '#3f5168', roughness: 0.9 });
+    const glove = new THREE.MeshStandardMaterial({ color: '#2a2f36', roughness: 0.68, normalMap: fabricNormal() });
+    const sleeve = new THREE.MeshStandardMaterial({ color: '#3f5168', roughness: 0.9, normalMap: fabricNormal() });
     const band = new THREE.MeshStandardMaterial({ color: '#39c6ff', emissive: '#39c6ff', emissiveIntensity: 0.4 });
     // side: +1 for the right hand, -1 for the left.
     const limb = (hand, elbow, side) => {

@@ -3,11 +3,13 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { mergeByMaterial } from './merge.js';
+import { wearMap } from './textures.js';
 
 const mats = {};
 function mat(color, metalness = 0.6, roughness = 0.42) {
   const key = color + metalness + roughness;
-  return (mats[key] ||= new THREE.MeshStandardMaterial({ color, metalness, roughness }));
+  // Scratches and handling wear vary the roughness across each part.
+  return (mats[key] ||= new THREE.MeshStandardMaterial({ color, metalness, roughness: Math.min(1, roughness * 1.25), roughnessMap: wearMap() }));
 }
 const STEEL = () => mat('#5c636d', 0.75, 0.34);
 const DARK = () => mat('#2e3238', 0.55, 0.46);

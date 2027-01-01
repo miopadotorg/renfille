@@ -2,7 +2,7 @@
 // lights, props and the distant backdrop.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { material, textSprite, softSprite } from './textures.js';
+import { material, textSprite, softSprite, wearMap } from './textures.js';
 import { makeRng } from '../core/math.js';
 import { mergeByMaterial } from './merge.js';
 import { environmentFrom, lightCone, Weather } from './atmosphere.js';
@@ -69,7 +69,15 @@ function cylinderGeometry(b, scale) {
 const plainCache = new Map();
 const plain = (color, extra = {}) => {
   const key = color + JSON.stringify(extra);
-  if (!plainCache.has(key)) plainCache.set(key, new THREE.MeshStandardMaterial({ color, roughness: 0.8, ...extra }));
+  if (!plainCache.has(key)) {
+    const m = new THREE.MeshStandardMaterial({ color, roughness: 0.8, ...extra });
+    // Polished fittings pick up scratches, so their reflections are not flat.
+    if (m.metalness >= 0.5) {
+      m.roughnessMap = wearMap();
+      m.roughness = Math.min(1, m.roughness * 1.25);
+    }
+    plainCache.set(key, m);
+  }
   return plainCache.get(key);
 };
 
@@ -393,8 +401,8 @@ export function buildLevel(map, renderer) {
   let groundMat = ground.mat;
   if (theme.rain) {
     groundMat = ground.mat.clone();
-    groundMat.roughness = 0.3;
-    groundMat.metalness = 0.25;
+    // Standing water: the whole ground turns glossy, oil patches nearly mirror.
+    groundMat.roughness = 0.36;
   }
   const gw = 260;
   const geo = new THREE.PlaneGeometry(gw, gw, 1, 1);
