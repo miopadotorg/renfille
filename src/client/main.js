@@ -201,7 +201,10 @@ class Game {
       this.post = q === 'low' ? null : new Post(this.renderer, q);
       if (this.post && this.match) {
         this.post.setTheme(this.match.map.theme);
-        if (this.level) this.post.setSun(this.level.sunDir);
+        if (this.level) {
+          this.post.setSun(this.level.sunDir);
+          this.post.setLevel(this.level, this.match.map, this.effects.lights);
+        }
       }
     }
     this.resize();
@@ -338,6 +341,7 @@ class Game {
     }
     this.effects?.dispose();
     this.effects = new Effects(this.scene, match.map.theme, match.map);
+    this.post?.setLevel(this.level, match.map, this.effects.lights);
     for (const m of this.models) this.scene.remove(m.root);
     for (const c of this.corpses) this.scene.remove(c.group);
     this.corpses = [];

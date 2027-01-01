@@ -4,6 +4,8 @@ import * as THREE from 'three';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
 
+import { Volume } from './volume.js';
+
 const VERT = `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`;
 
 // Alchemy-style screen-space ambient occlusion from the depth buffer alone.
@@ -168,6 +170,8 @@ export class Post {
 
     this.bloom = level === 'medium' ? null : new UnrealBloomPass(new THREE.Vector2(256, 256), 0.34, 0.55, 0.92);
 
+    this.volume = level === 'medium' ? null : new Volume(this.world.depthTexture, level === 'ultra');
+
     this.grade = pass(GRADE_FRAG, {
       tColor: { value: this.color.texture }, tDepth: { value: this.world.depthTexture },
       sunUv: { value: new THREE.Vector2() }, motion: { value: new THREE.Vector2() },
@@ -200,6 +204,11 @@ export class Post {
     this.sunDir.copy(dir).normalize();
   }
 
+  // The level the haze is lit by.
+  setLevel(level, map, flashes) {
+    this.volume?.setLevel(level, map, flashes);
+  }
+
   setSize() {
     this.renderer.getDrawingBufferSize(this.size);
     const w = this.size.x;
@@ -207,6 +216,7 @@ export class Post {
     this.world.setSize(w, h);
     this.color.setSize(w, h);
     this.bloom?.setSize(w, h);
+    this.volume?.setSize(w, h);
     if (this.ao) {
       const aw = Math.ceil(w / 2);
       const ah = Math.ceil(h / 2);
@@ -235,6 +245,8 @@ export class Post {
     r.setRenderTarget(this.color);
     r.clear();
     this.applyQuad.render(r);
+    // Added before the gun is drawn, so the haze stays out in the world.
+    this.volume?.render(r, camera, this.color, fx.time);
     if (overlay) {
       r.clearDepth();
       r.render(overlay, overlayCamera);
@@ -245,7 +257,7 @@ export class Post {
     const p = this.v.copy(this.sunDir).multiplyScalar(300).add(camera.position).project(camera);
     const facing = this.sunDir.dot(camera.getWorldDirection(this.tmp || (this.tmp = new THREE.Vector3())));
     u.sunUv.value.set(p.x * 0.5 + 0.5, p.y * 0.5 + 0.5);
-    u.sunStrength.value = THREE.MathUtils.smoothstep(facing, 0.25, 0.75) * this.sunBase;
+    u.sunStrength.value = THREE.MathUtils.smoothstep(facing, 0.25, 0.75) * this.sunBase * (this.volume ? 0.6 : 1);
     u.time.value = fx.time;
     u.damage.value = fx.damage;
     u.aim.value = fx.aim;
@@ -262,5 +274,6 @@ export class Post {
       q?.dispose();
     }
     this.bloom?.dispose();
+    this.volume?.dispose();
   }
 }
