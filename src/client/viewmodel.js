@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { buildGun, grenadeModel } from './guns.js';
 import { flashSprite } from './textures.js';
+import { mergeByMaterial } from './merge.js';
 import { damp, clamp, lerp } from '../core/math.js';
 import { MELEE } from '../sim/weapons.js';
 
@@ -56,36 +57,45 @@ export class Viewmodel {
     const glove = new THREE.MeshStandardMaterial({ color: '#2a2f36', roughness: 0.75 });
     const sleeve = new THREE.MeshStandardMaterial({ color: '#3f5168', roughness: 0.9 });
     const band = new THREE.MeshStandardMaterial({ color: '#39c6ff', emissive: '#39c6ff', emissiveIntensity: 0.4 });
-    const limb = (hand, elbow) => {
+    // side: +1 for the right hand, -1 for the left.
+    const limb = (hand, elbow, side) => {
       const g = new THREE.Group();
       const from = new THREE.Vector3(...hand);
       const to = new THREE.Vector3(...elbow);
       const dir = to.clone().sub(from);
       const len = dir.length();
-      const fore = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.058, len, 10), sleeve);
+      const fore = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.046, len, 10), sleeve);
       fore.position.copy(from).addScaledVector(dir, 0.5);
       fore.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.clone().normalize());
       g.add(fore);
-      const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.035, 10), band);
+      const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.037, 0.039, 0.03, 10), band);
       cuff.position.copy(from).addScaledVector(dir, 0.16);
       cuff.quaternion.copy(fore.quaternion);
       g.add(cuff);
-      const palm = new THREE.Mesh(new RoundedBoxGeometry(0.07, 0.065, 0.095, 2, 0.022), glove);
-      palm.position.copy(from);
-      g.add(palm);
-      const thumb = new THREE.Mesh(new RoundedBoxGeometry(0.022, 0.025, 0.065, 2, 0.01), glove);
-      thumb.position.copy(from).add(new THREE.Vector3(0, 0.038, -0.025));
-      g.add(thumb);
+      const piece = (w, h, d, x, y, z, rz = 0) => {
+        const m = new THREE.Mesh(new RoundedBoxGeometry(w, h, d, 2, Math.min(w, h, d) * 0.4), glove);
+        m.position.copy(from).add(new THREE.Vector3(x, y, z));
+        m.rotation.z = rz;
+        g.add(m);
+      };
+      piece(0.056, 0.06, 0.092, side * 0.012, -0.004, 0.004);
+      // Four fingers curling under the weapon, and the thumb over the top.
+      for (let i = 0; i < 4; i++) {
+        const z = -0.034 + i * 0.022;
+        piece(0.046, 0.019, 0.019, -side * 0.012, -0.034, z, side * 0.18);
+        piece(0.018, 0.034, 0.018, -side * 0.036, -0.018, z, -side * 0.15);
+      }
+      piece(0.022, 0.022, 0.062, -side * 0.026, 0.026, -0.02, side * 0.3);
       return g;
     };
     const u = gun.userData;
-    const right = limb([0.005, -0.055, 0.025], [0.16, -0.27, 0.38]);
-    gun.add(right);
+    const right = limb([0.005, -0.055, 0.025], [0.17, -0.34, 0.36], 1);
+    gun.add(mergeByMaterial(right));
     const left = u.fore === null
-      ? limb([-0.028, -0.075, 0.035], [-0.25, -0.27, 0.32])
-      : limb([-0.02, -0.022, u.fore], [-0.28, -0.25, u.fore + 0.36]);
+      ? limb([-0.028, -0.075, 0.035], [-0.24, -0.4, 0.28], -1)
+      : limb([-0.02, -0.022, u.fore], [-0.28, -0.32, u.fore + 0.36], -1);
     if (u.id === 'knife') left.visible = false;
-    gun.add(left);
+    gun.add(mergeByMaterial(left));
     u.leftArm = left;
   }
 

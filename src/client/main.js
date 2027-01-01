@@ -833,7 +833,7 @@ class Game {
         // Fall and turn to face whoever did it.
         const d = this.deathInfo;
         if (d) d.t += dt;
-        this.eyeY = damp(this.eyeY, 0.35, 5, dt);
+        this.eyeY = damp(this.eyeY, 0.65, 5, dt);
         cam.position.set(x, y + this.eyeY, z);
         if (d?.killer) {
           const want = anglesTo(cam.position, d.killer.eye());

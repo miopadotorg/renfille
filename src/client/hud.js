@@ -168,7 +168,7 @@ export class Hud {
     el.hidden = false;
     this.deathInfo = info;
     $('death-by').innerHTML = info.killer
-      ? `Taken out by <b class="foe">${esc(info.killer.name)}</b> · ${esc(weaponName(info.weapon))}${info.headshot ? ' · headshot' : ''}<br><small>${Math.round(info.dist || 0)} m · they had ${Math.max(0, Math.round(info.killer.hp))} health left</small>`
+      ? `Taken out by <b class="foe">${esc(info.killer.name)}</b> · ${esc(weaponName(info.weapon))}${info.headshot ? ' · headshot' : ''}<br><small>${Math.round(info.dist || 0)} m · ${info.killer.alive ? `they had ${Math.ceil(info.killer.hp)} health left` : 'they went down too'}</small>`
       : 'You are down';
   }
 
