@@ -15,9 +15,11 @@ import { Recorder, Replay } from './replay.js';
 import { Chatter } from './chatter.js';
 import { TouchControls, isTouchDevice } from './touch.js';
 import { Post } from './post.js';
+import { Showcase } from './showcase.js';
 import { weaponName } from './hud.js';
 
 const STEP = 1 / 60;
+const SHADOW_ONLY = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false });
 const QUALITY = ['low', 'medium', 'high', 'ultra'];
 const count = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const METAL = new Set(['metal', 'metalwall', 'rust', 'hazard', 'containerRed', 'containerBlue', 'containerGreen', 'containerOrange', 'tank']);
@@ -40,6 +42,8 @@ class Game {
     this.hud = new Hud(store.settings);
     this.viewmodel = new Viewmodel();
     this.recorder = new Recorder();
+    this.showcase = new Showcase();
+    this.self = null;
     this.chatter = new Chatter();
     this.replay = null;
     this.replayCorpses = [];
@@ -99,6 +103,10 @@ class Game {
     });
     window.addEventListener('beforeunload', (e) => {
       if (this.state === 'playing' && !this.noLock) e.preventDefault();
+    });
+    window.addEventListener('pointermove', (e) => {
+      // Drag beside the menu to turn your operator.
+      if (this.state === 'menu' && e.buttons === 1 && (e.target === canvas || e.target.id === 'menu')) this.showcase.drag(e.movementX);
     });
     canvas.addEventListener('click', () => {
       if (this.state === 'playing' && !document.pointerLockElement) this.lock();
@@ -244,6 +252,7 @@ class Game {
       this.scene.fog = this.level.fog;
       this.scene.environment = this.level.environment;
       this.scene.environmentIntensity = this.level.environmentIntensity;
+      this.showcase.scene.environment = this.level.environment;
       this.viewmodel.scene.environment = this.level.environment;
       this.viewmodel.scene.environmentIntensity = this.level.environmentIntensity;
       this.post?.setTheme(match.map.theme);
@@ -263,6 +272,11 @@ class Game {
       return model;
     });
     this.prevPos = match.soldiers.map((s) => ({ ...s.pos }));
+    // Your own body: legs you can look down at, and a whole shadow.
+    if (this.self) this.scene.remove(this.self.root);
+    this.self = match.player ? new SoldierModel(match.player.team) : null;
+    if (this.self) this.scene.add(this.self.root);
+    this.selfKey = null;
     this.acc = 0;
     this.shake = 0;
   }
@@ -885,8 +899,32 @@ class Game {
     if (me && this.input.usingPad && this.hud.enemyUnderCrosshair(m, me)) this.input.sensScale *= 0.55;
   }
 
+  updateSelf(dt, alpha) {
+    const me = this.me;
+    if (!this.self) return;
+    const shown = !!me && me.alive && !this.replay && this.viewer === me;
+    this.self.root.visible = shown;
+    if (!shown) return;
+    const q = this.prevPos[me.id];
+    const yaw = this.input.yaw;
+    const back = me.crouching ? 0.26 : 0.12;
+    this.self.update(me, {
+      x: lerp(q.x, me.pos.x, alpha) + Math.sin(yaw) * back,
+      y: lerp(q.y, me.pos.y, alpha),
+      z: lerp(q.z, me.pos.z, alpha) + Math.cos(yaw) * back,
+    }, dt);
+    this.self.root.rotation.y = yaw;
+    // Everything above the belt only casts a shadow.
+    if (this.selfKey !== this.self.weaponKey) {
+      this.selfKey = this.self.weaponKey;
+      this.self.spine.traverse((o) => o.isMesh && (o.material = SHADOW_ONLY));
+      for (const o of this.self.hips.children) if (o.isMesh) o.material = SHADOW_ONLY;
+    }
+  }
+
   updateModels(dt, alpha) {
     const m = this.match;
+    this.updateSelf(dt, alpha);
     if (this.replay) {
       const rate = dt * this.replay.speed;
       for (const g of this.replay.ghosts) {
@@ -935,6 +973,7 @@ class Game {
   }
 
   tick(dt) {
+    this.frameDt = dt;
     const m = this.match;
     this.input.pollPad(dt);
     const running = this.state !== 'paused';
@@ -1051,6 +1090,19 @@ class Game {
         r.render(overlay, this.viewmodel.camera);
       }
     }
+    this.renderShowcase();
+  }
+
+  renderShowcase() {
+    if (this.state !== 'menu') return;
+    const panel = document.querySelector('#menu .panel');
+    if (!panel) return;
+    const left = Math.ceil(panel.getBoundingClientRect().right);
+    const width = window.innerWidth - left;
+    if (width < 240) return;
+    const gunsmith = this.menu.tab === 'loadout';
+    this.showcase.update(this.frameDt || 0, store.choice, gunsmith);
+    this.showcase.render(this.renderer, left, width, window.innerHeight, gunsmith);
   }
 }
 

@@ -72,19 +72,32 @@ function cobbles(g, h, rng, base, mortar) {
   g.fillRect(0, 0, SIZE, SIZE);
   h.fillStyle = '#222';
   h.fillRect(0, 0, SIZE, SIZE);
-  const step = SIZE / 8;
-  for (let r = 0; r < 8; r++) {
-    for (let c = -1; c < 8; c++) {
-      const x = c * step + (r % 2 ? step / 2 : 0) + rng.range(-2, 2) + step / 2;
-      const y = r * step + step / 2 + rng.range(-2, 2);
-      const rx = step * rng.range(0.38, 0.47);
-      const ry = step * rng.range(0.36, 0.45);
-      g.fillStyle = shade(base, rng.range(0.8, 1.15));
-      h.fillStyle = `hsl(0,0%,${rng.range(60, 85)}%)`;
+  // Irregular setts: every stone shares its jittered corners with its neighbours.
+  const n = 7;
+  const step = SIZE / n;
+  const jitter = Array.from({ length: n * n }, () => [rng.range(-0.24, 0.24) * step, rng.range(-0.18, 0.18) * step]);
+  const corner = (c, r) => {
+    const [dx, dy] = jitter[(((r % n) + n) % n) * n + (((c % n) + n) % n)];
+    return [c * step + dx, r * step + dy];
+  };
+  const shades = Array.from({ length: n * n }, () => [rng.range(0.78, 1.16), rng.range(55, 85)]);
+  for (let r = -1; r <= n; r++) {
+    for (let c = -1; c <= n; c++) {
+      const pts = [corner(c, r), corner(c + 1, r), corner(c + 1, r + 1), corner(c, r + 1)];
+      const mx = pts.reduce((a, p) => a + p[0], 0) / 4;
+      const my = pts.reduce((a, p) => a + p[1], 0) / 4;
+      const [tone, height] = shades[(((r % n) + n) % n) * n + (((c % n) + n) % n)];
       for (const ctx of [g, h]) {
+        const color = ctx === g ? shade(base, tone) : `hsl(0,0%,${height}%)`;
+        ctx.fillStyle = color;
+        ctx.strokeStyle = color;
+        ctx.lineJoin = 'round';
+        ctx.lineWidth = step * 0.2;
         ctx.beginPath();
-        ctx.ellipse(x, y, rx, ry, rng() * 0.3, 0, Math.PI * 2);
+        pts.forEach(([x, y], i) => ctx[i ? 'lineTo' : 'moveTo'](mx + (x - mx) * 0.74, my + (y - my) * 0.74));
+        ctx.closePath();
         ctx.fill();
+        ctx.stroke();
       }
     }
   }
@@ -161,7 +174,7 @@ const painters = {
     return { normal: 1.6, rough: 0.92, scale: 2.4 };
   },
   asphalt: (g, h, rng) => {
-    g.fillStyle = '#4a474a';
+    g.fillStyle = '#626064';
     g.fillRect(0, 0, SIZE, SIZE);
     blotches(g, rng, 40, 'rgba(20,18,20,1)', 12, 60, 0.35);
     blotches(g, rng, 18, 'rgba(140,120,105,1)', 10, 50, 0.16);

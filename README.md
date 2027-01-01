@@ -9,13 +9,19 @@ weapons, sound and music. There are no asset files and no server.
 ## What is in it
 
 - **4 modes:** Team Deathmatch, Domination, Hotzone, Last Squad (one life a round)
-- **3 maps:** Foundry (dusk steel works), Saltmarket (noon bazaar), Whiteout (arctic relay)
+- **3 hand-built maps:** Foundry (dusk steel works), Saltmarket (noon bazaar), Whiteout (arctic relay)
+- **Random arenas:** a seed builds a new map, in dusk, noon, snow or rainy neon
+  night. The same seed always gives the same map, so you can share it
 - **7 weapons** with attachments, **6 perks**, frags, smoke, flash and a knife
 - **Bots** that see, hear, remember, take cover, flank, throw grenades, play the
   objective and take your orders. Four difficulty levels, set separately for your
   squad and theirs
 - **Killstreaks:** Recon Sweep (3), Mortar Barrage (5), Heavy Plate (7)
 - Killcam, final killcam, squad radio, medals, career stats and ranks
+- Animated 3D soldiers, your own body when you look down, and an operator preview
+  in the menu
+- Ambient occlusion, sky-lit materials, bloom, sun shafts, lens flare, motion
+  blur, rain, snow, embers and dust
 
 ## Controls
 
@@ -45,7 +51,10 @@ the mouse.
 edge to sprint), drag on the right to look, and use the buttons. Tap a ready
 killstreak to use it. "Touch: fire when on target" can be turned off in Settings.
 
-If it runs slowly, set Graphics to Low in Settings.
+**Graphics:** Auto starts at Ultra (High on phones) and steps down if the frame
+rate drops. Only Ultra has ambient occlusion, Medium drops bloom, and Low turns
+off all post-processing. If it runs slowly, choose Low. Motion blur has its own
+switch.
 
 ## Working on it
 

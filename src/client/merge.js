@@ -7,7 +7,7 @@ function prepare(mesh) {
   mesh.updateMatrix();
   let g = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry.clone();
   for (const name of Object.keys(g.attributes)) {
-    if (name !== 'position' && name !== 'normal' && name !== 'uv') g.deleteAttribute(name);
+    if (name !== 'position' && name !== 'normal' && name !== 'uv' && !(name === 'color' && mesh.material.vertexColors)) g.deleteAttribute(name);
   }
   g.clearGroups();
   g.applyMatrix4(mesh.matrix);

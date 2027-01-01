@@ -15,7 +15,7 @@ export function foundry() {
       fogNear: 35,
       fogFar: 110,
       sun: { color: '#ffb487', intensity: 2.6, dir: [-0.5, 0.55, 0.65] },
-      ambient: { sky: '#a9b0e0', ground: '#7a5a46', intensity: 1.6 },
+      ambient: { sky: '#bcc2ee', ground: '#96705a', intensity: 2.1 },
       ground: 'asphalt',
       dust: '#c9a58a',
       horizon: 'industry',

@@ -151,6 +151,8 @@ tr.dead { opacity: 0.45; }
 .panel.small { width: min(440px, 100%); gap: 10px; }
 .panel > * { flex-shrink: 0; }
 #menu .panel { overflow: hidden; height: calc(100vh - 32px); margin-left: 2vw; }
+/* Leave room for your operator beside the panel. */
+@media (min-width: 900px) and (min-height: 480px) { #menu .panel { width: min(700px, 64vw); } }
 #menu section { flex: 1 1 0; overflow: auto; min-height: 0; padding-right: 6px; }
 header { display: flex; justify-content: space-between; align-items: center; }
 h1 { margin: 0; font-size: 34px; letter-spacing: 0.34em; font-weight: 900; background: linear-gradient(90deg, #fff 40%, var(--blue)); -webkit-background-clip: text; background-clip: text; color: transparent; }
