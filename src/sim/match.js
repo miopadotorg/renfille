@@ -1,0 +1,563 @@
+// The match: owns the world and soldiers, resolves damage and advances time.
+// It has no DOM or rendering code so it can run headless in tests.
+import { makeRng, dist3, dist2D, wrapAngle, dirFromAngles } from '../core/math.js';
+import { MAPS } from './maps/index.js';
+import { World } from './world.js';
+import { NavGrid } from './nav.js';
+import { Soldier, emptyCmd } from './soldier.js';
+import { BotBrain } from './bot.js';
+import { createMode } from './modes.js';
+import { damageAt, GRENADE, TACTICALS, MELEE, PRIMARIES } from './weapons.js';
+
+export const STREAKS = [
+  { id: 'recon', kills: 3, name: 'Recon Sweep' },
+  { id: 'barrage', kills: 5, name: 'Mortar Barrage' },
+  { id: 'plate', kills: 7, name: 'Heavy Plate' },
+];
+
+const ALLY_NAMES = ['Rook', 'Sable', 'Juno', 'Wren', 'Dakota', 'Nilam'];
+const ENEMY_NAMES = ['Flint', 'Marrow', 'Vex', 'Hollow', 'Grit', 'Cinder'];
+const RESPAWN = 3.5;
+
+const levelCache = new Map();
+function loadLevel(mapId) {
+  if (!levelCache.has(mapId)) {
+    const map = (MAPS[mapId] || MAPS.foundry)();
+    const world = new World(map.boxes, map.halfW, map.halfD);
+    levelCache.set(mapId, { map, world, nav: new NavGrid(world) });
+  }
+  return levelCache.get(mapId);
+}
+
+// Distance along a ray to a sphere, or Infinity.
+function raySphere(o, d, cx, cy, cz, r) {
+  const ox = o.x - cx;
+  const oy = o.y - cy;
+  const oz = o.z - cz;
+  const b = ox * d.x + oy * d.y + oz * d.z;
+  const c = ox * ox + oy * oy + oz * oz - r * r;
+  const disc = b * b - c;
+  if (disc < 0) return Infinity;
+  const t = -b - Math.sqrt(disc);
+  return t >= 0 ? t : c <= 0 ? 0 : Infinity;
+}
+
+function rayBox(o, d, x0, y0, z0, x1, y1, z1) {
+  let tmin = 0;
+  let tmax = Infinity;
+  for (const [p, v, lo, hi] of [
+    [o.x, d.x, x0, x1],
+    [o.y, d.y, y0, y1],
+    [o.z, d.z, z0, z1],
+  ]) {
+    const inv = 1 / (v || 1e-12);
+    let a = (lo - p) * inv;
+    let b = (hi - p) * inv;
+    if (a > b) [a, b] = [b, a];
+    if (a > tmin) tmin = a;
+    if (b < tmax) tmax = b;
+    if (tmin > tmax) return Infinity;
+  }
+  return tmin;
+}
+
+// Returns {t, zone} for the first body part hit by the ray.
+export function hitSoldier(s, o, d) {
+  const { x, y, z } = s.pos;
+  const h = s.height;
+  const head = raySphere(o, d, x, y + h - 0.16, z, 0.18);
+  const torso = rayBox(o, d, x - 0.29, y + h * 0.48, z - 0.29, x + 0.29, y + h - 0.3, z + 0.29);
+  const legs = rayBox(o, d, x - 0.23, y, z - 0.23, x + 0.23, y + h * 0.48, z + 0.23);
+  const t = Math.min(head, torso, legs);
+  if (t === Infinity) return null;
+  return { t, zone: t === head ? 'head' : t === torso ? 'torso' : 'legs' };
+}
+
+export class Match {
+  constructor(opts = {}) {
+    this.opts = {
+      mapId: 'foundry', modeId: 'tdm', difficulty: 'regular', allyDifficulty: null,
+      loadout: { primary: 'harrier', tactical: 'flash' }, human: true, seed: 1, limit: 0,
+      ...opts,
+    };
+    const level = loadLevel(this.opts.mapId);
+    this.map = level.map;
+    this.world = level.world;
+    this.nav = level.nav;
+    this.rng = makeRng(this.opts.seed);
+    this.time = 0;
+    this.events = [];
+    this.sounds = [];
+    this.soldiers = [];
+    this.bots = [];
+    this.projectiles = [];
+    this.smokes = [];
+    this.barrages = [];
+    this.recon = [0, 0];
+    this.nextId = 1;
+    this.over = false;
+    this.winner = -1;
+    this.firstBlood = false;
+
+    const pickNames = (list) => {
+      const pool = [...list];
+      return () => pool.splice(this.rng.int(pool.length), 1)[0];
+    };
+    const ally = pickNames(ALLY_NAMES);
+    const foe = pickNames(ENEMY_NAMES);
+    for (let i = 0; i < 6; i++) {
+      const team = i < 3 ? 0 : 1;
+      const human = i === 0 && this.opts.human;
+      const s = new Soldier({ id: i, team, isBot: !human, name: human ? 'You' : team === 0 ? ally() : foe() });
+      this.soldiers.push(s);
+      if (human) {
+        this.player = s;
+        s.loadout = { ...this.opts.loadout };
+      } else {
+        const skill = team === 0 ? this.opts.allyDifficulty || this.opts.difficulty : this.opts.difficulty;
+        this.bots.push(new BotBrain(this, s, skill, i % 3));
+      }
+    }
+    this.mode = createMode(this, this.opts.modeId, this.opts.limit);
+    this.startRound();
+  }
+
+  takeEvents() {
+    const e = this.events;
+    this.events = [];
+    return e;
+  }
+
+  startRound() {
+    this.freeze = 3;
+    this.projectiles.length = 0;
+    this.smokes.length = 0;
+    this.barrages.length = 0;
+    this.recon = [0, 0];
+    const used = [0, 0];
+    for (const s of this.soldiers) {
+      s.respawnT = 0;
+      if (s.isBot) this.chooseBotLoadout(s);
+      const streak = this.mode.respawn ? 0 : s.streak;
+      s.spawn(this.map.spawns[s.team][used[s.team]++], this.time);
+      s.streak = streak;
+      s.prev = emptyCmd();
+    }
+    for (const b of this.bots) b.reset();
+    this.events.push({ type: 'roundStart', round: this.mode.round || 1 });
+  }
+
+  chooseBotLoadout(s) {
+    const bot = this.bots.find((b) => b.soldier === s);
+    const roles = [
+      ['sparrow', 'mauler', 'sparrow', 'harrier'],
+      ['harrier', 'harrier', 'bulwark', 'kite'],
+      ['kite', 'harrier', 'longbow', 'sparrow'],
+    ];
+    const pool = roles[bot.role];
+    let primary = this.rng.pick(pool);
+    if (this.opts.mapId === 'saltmarket' && primary === 'longbow') primary = 'harrier';
+    if (!PRIMARIES.includes(primary)) primary = 'harrier';
+    s.loadout = { primary, tactical: this.rng.chance(0.5) ? 'smoke' : 'flash' };
+  }
+
+  step(dt, playerCmd) {
+    if (this.over) return;
+    this.time += dt;
+    const live = this.freeze <= 0;
+    if (!live) {
+      this.freeze -= dt;
+      if (this.freeze <= 0) this.events.push({ type: 'go' });
+    }
+    const firstEvent = this.events.length;
+
+    for (const s of this.soldiers) {
+      if (!s.alive) continue;
+      let cmd;
+      if (s.isBot) cmd = this.bots.find((b) => b.soldier === s).think(dt);
+      else cmd = playerCmd || emptyCmd();
+      if (!live) cmd = { ...emptyCmd(), yaw: cmd.yaw, pitch: cmd.pitch, slot: cmd.slot };
+      s.move(this.world, cmd, dt, this.events, this.time);
+      s.act(this, cmd, dt);
+      s.prev = { ...cmd };
+      // Health regenerates after a few seconds out of the fight.
+      if (s.alive && s.hp < 100 && this.time - s.lastHurt > 4.5) s.hp = Math.min(100, s.hp + 45 * dt);
+      for (const streak of STREAKS) {
+        if (s.isBot && s.rewards?.has(streak.id) && this.rng.chance(dt * 0.6)) this.useStreak(s, streak.id);
+      }
+    }
+
+    this.updateProjectiles(dt);
+    this.updateBarrages(dt);
+    for (const smoke of this.smokes) smoke.t += dt;
+    this.smokes = this.smokes.filter((s) => s.t < s.duration);
+    for (let team = 0; team < 2; team++) if (this.recon[team] > 0) this.recon[team] -= dt;
+
+    if (live) this.mode.update(dt);
+    if (this.mode.respawn) {
+      for (const s of this.soldiers) {
+        if (s.alive) continue;
+        s.respawnT -= dt;
+        if (s.respawnT <= 0) this.respawn(s);
+      }
+    }
+
+    // What bots can hear next tick.
+    this.sounds = [];
+    for (let i = Math.min(firstEvent, this.events.length); i < this.events.length; i++) {
+      const e = this.events[i];
+      if (e.type === 'shot') this.sounds.push({ soldier: e.soldier, range: 48 });
+      else if (e.type === 'footstep' && e.loud) this.sounds.push({ soldier: e.soldier, range: 11 });
+      else if (e.type === 'reload') this.sounds.push({ soldier: e.soldier, range: 8 });
+    }
+  }
+
+  respawn(s) {
+    if (s.isBot) this.chooseBotLoadout(s);
+    else s.loadout = { ...this.opts.loadout };
+    const enemies = this.soldiers.filter((o) => o.team !== s.team && o.alive);
+    const rate = (p) => {
+      let nearest = 60;
+      let seen = false;
+      for (const e of enemies) {
+        const d = dist2D(p, e.pos);
+        nearest = Math.min(nearest, d);
+        if (!seen && d < 40 && this.world.lineOfSight(e.eye(), { x: p.x, y: p.y + 1.5, z: p.z })) seen = true;
+      }
+      for (const o of this.soldiers) if (o !== s && o.alive && dist2D(p, o.pos) < 1.2) return -100;
+      return Math.min(nearest, 30) - (seen ? 40 : 0) + this.rng() * 4;
+    };
+    const best = (list) => list.map((p) => ({ p, v: rate(p) })).sort((a, b) => b.v - a.v)[0];
+    let choice = best(this.map.spawns[s.team]);
+    if (choice.v < 8) {
+      const other = best(this.map.spawns[1 - s.team]);
+      if (other.v > choice.v + 10) choice = other;
+    }
+    const streak = s.streak;
+    s.spawn(choice.p, this.time);
+    s.streak = streak;
+    s.prev = emptyCmd();
+    this.bots.find((b) => b.soldier === s)?.reset();
+    this.events.push({ type: 'spawn', soldier: s });
+  }
+
+  // Clear line of sight, including smoke clouds.
+  canSee(a, b) {
+    for (const s of this.smokes) {
+      const grown = s.radius * Math.min(1, s.t / 1.2);
+      if (s.t > s.duration - 1) continue;
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      const dz = b.z - a.z;
+      const len2 = dx * dx + dy * dy + dz * dz || 1;
+      const k = Math.max(0, Math.min(1, ((s.x - a.x) * dx + (s.y - a.y) * dy + (s.z - a.z) * dz) / len2));
+      if (Math.hypot(a.x + dx * k - s.x, a.y + dy * k - s.y, a.z + dz * k - s.z) < grown * 0.9) return false;
+    }
+    return this.world.lineOfSight(a, b);
+  }
+
+  shoot(shooter) {
+    const def = shooter.weapon.def;
+    const origin = shooter.eye();
+    const aim = shooter.aimDir();
+    const spread = def.pellets ? def.hip + (def.ads - def.hip) * shooter.adsT : shooter.spread();
+    const pellets = def.pellets || 1;
+    // Basis perpendicular to the aim direction.
+    let rx = -aim.z;
+    let rz = aim.x;
+    const rl = Math.hypot(rx, rz) || 1;
+    rx /= rl;
+    rz /= rl;
+    const ux = -rz * aim.y;
+    const uy = rz * aim.x - rx * aim.z;
+    const uz = rx * aim.y;
+    const ends = [];
+    const hits = new Map();
+    for (let i = 0; i < pellets; i++) {
+      const a = this.rng() * Math.PI * 2;
+      const r = Math.tan(spread * Math.sqrt(this.rng()));
+      const cx = Math.cos(a) * r;
+      const cy = Math.sin(a) * r;
+      let dx = aim.x + rx * cx + ux * cy;
+      let dy = aim.y + uy * cy;
+      let dz = aim.z + rz * cx + uz * cy;
+      const l = Math.hypot(dx, dy, dz);
+      const dir = { x: dx / l, y: dy / l, z: dz / l };
+      const wall = this.world.raycast(origin.x, origin.y, origin.z, dir.x, dir.y, dir.z, 120);
+      let best = wall ? wall.t : 120;
+      let victim = null;
+      let zone = null;
+      for (const s of this.soldiers) {
+        if (!s.alive || s.team === shooter.team) continue;
+        const h = hitSoldier(s, origin, dir);
+        if (h && h.t < best) {
+          best = h.t;
+          victim = s;
+          zone = h.zone;
+        }
+      }
+      const end = { x: origin.x + dir.x * best, y: origin.y + dir.y * best, z: origin.z + dir.z * best };
+      ends.push({
+        ...end,
+        flesh: !!victim,
+        normal: !victim && wall ? { x: wall.nx, y: wall.ny, z: wall.nz } : null,
+        mat: wall?.box?.mat,
+      });
+      if (victim) {
+        const mult = zone === 'head' ? def.head : zone === 'legs' ? def.limb : 1;
+        const h = hits.get(victim) || { amount: 0, headshot: false, dist: best, at: end };
+        h.amount += damageAt(def, best) * mult;
+        if (zone === 'head') h.headshot = true;
+        hits.set(victim, h);
+      } else {
+        this.nearMiss(shooter, origin, dir, best);
+      }
+    }
+    this.events.push({ type: 'shot', soldier: shooter, weapon: def.id, origin, ends });
+    for (const [victim, h] of hits) {
+      this.damage(victim, h.amount, shooter, { headshot: h.headshot, weapon: def.id, dist: h.dist, at: h.at });
+    }
+  }
+
+  nearMiss(shooter, o, d, len) {
+    for (const bot of this.bots) {
+      const s = bot.soldier;
+      if (!s.alive || s.team === shooter.team) continue;
+      const c = s.chest();
+      const k = (c.x - o.x) * d.x + (c.y - o.y) * d.y + (c.z - o.z) * d.z;
+      if (k < 0 || k > len) continue;
+      if (Math.hypot(o.x + d.x * k - c.x, o.y + d.y * k - c.y, o.z + d.z * k - c.z) < 1.3) bot.suppress(shooter);
+    }
+  }
+
+  melee(attacker) {
+    for (const s of this.soldiers) {
+      if (!s.alive || s.team === attacker.team) continue;
+      const d = dist3(attacker.pos, s.pos);
+      if (d > MELEE.range) continue;
+      const bearing = Math.atan2(-(s.pos.x - attacker.pos.x), -(s.pos.z - attacker.pos.z));
+      if (Math.abs(wrapAngle(bearing - attacker.yaw)) > 0.9) continue;
+      if (!this.world.lineOfSight(attacker.eye(), s.chest())) continue;
+      this.damage(s, MELEE.damage, attacker, { weapon: 'knife', dist: d, at: s.chest() });
+      return;
+    }
+  }
+
+  damage(victim, amount, attacker, info = {}) {
+    if (!victim.alive || victim.protect > 0 || this.over || this.freeze > 0) return;
+    if (this.mode.between > 0) return;
+    let rest = amount;
+    if (victim.armor > 0) {
+      const soak = Math.min(victim.armor, amount * 0.65);
+      victim.armor -= soak;
+      rest -= soak;
+    }
+    victim.hp -= rest;
+    victim.lastHurt = this.time;
+    if (attacker && attacker !== victim) victim.damagers.set(attacker.id, (victim.damagers.get(attacker.id) || 0) + rest);
+    const killed = victim.hp <= 0;
+    const from = info.from || (attacker ? attacker.eye() : null);
+    this.events.push({ type: 'hit', victim, attacker, amount: rest, headshot: !!info.headshot, killed, from, at: info.at });
+    this.bots.find((b) => b.soldier === victim)?.hurt(attacker, from);
+    if (killed) this.kill(victim, attacker, info);
+  }
+
+  kill(victim, attacker, info) {
+    victim.alive = false;
+    victim.hp = 0;
+    victim.deaths++;
+    victim.respawnT = RESPAWN;
+    victim.streak = 0;
+    victim.rewards = new Set();
+    victim.killedBy = attacker;
+    victim.diedAt = this.time;
+    const medals = [];
+    const killer = attacker && attacker !== victim ? attacker : null;
+    if (killer) {
+      killer.kills++;
+      killer.streak++;
+      killer.multi = this.time - (killer.lastKillAt ?? -10) < 4 ? (killer.multi || 1) + 1 : 1;
+      killer.lastKillAt = this.time;
+      let points = 100;
+      const medal = (name, bonus) => {
+        medals.push(name);
+        points += bonus;
+      };
+      if (info.headshot) medal('Headshot', 50);
+      if (!this.firstBlood) medal('First Blood', 50);
+      if (killer.multi === 2) medal('Double Kill', 50);
+      else if (killer.multi === 3) medal('Triple Kill', 100);
+      else if (killer.multi > 3) medal('Rampage', 150);
+      if (info.weapon === 'knife') medal('Blade', 50);
+      if ((info.dist || 0) > 32) medal('Long Shot', 50);
+      if (killer.killedBy === victim) {
+        medal('Payback', 25);
+        killer.killedBy = null;
+      }
+      if (killer.hp < 30) medal('Survivor', 25);
+      this.firstBlood = true;
+      this.award(killer, points);
+      for (const s of STREAKS) {
+        if (killer.streak !== s.kills) continue;
+        (killer.rewards ||= new Set()).add(s.id);
+        this.events.push({ type: 'streakReady', soldier: killer, streak: s });
+      }
+    }
+    for (const [id, dmg] of victim.damagers) {
+      const s = this.soldiers[id];
+      if (s === killer || dmg < 25) continue;
+      s.assists++;
+      this.award(s, 40);
+    }
+    this.events.push({
+      type: 'kill', killer, victim, weapon: info.weapon, headshot: !!info.headshot,
+      dist: info.dist, medals, from: info.from || killer?.eye(),
+    });
+    this.mode.onKill(killer, victim);
+  }
+
+  award(soldier, points, label) {
+    soldier.score += points;
+    this.events.push({ type: 'score', soldier, points, label });
+  }
+
+  useStreak(s, id) {
+    if (!s.alive || !s.rewards?.has(id) || this.freeze > 0) return false;
+    if (id === 'recon') {
+      this.recon[s.team] = 18;
+    } else if (id === 'plate') {
+      s.armor = 100;
+    } else if (id === 'barrage') {
+      let target = null;
+      if (s.isBot) {
+        target = this.bots.find((b) => b.soldier === s).barrageTarget();
+      } else {
+        const o = s.eye();
+        const d = dirFromAngles(s.yaw, s.pitch);
+        const hit = this.world.raycast(o.x, o.y, o.z, d.x, d.y, d.z, 80);
+        if (hit) target = { x: o.x + d.x * hit.t, z: o.z + d.z * hit.t };
+      }
+      if (!target) return false;
+      this.barrages.push({ x: target.x, z: target.z, owner: s, shells: 9, t: 1.4 });
+    }
+    s.rewards.delete(id);
+    this.events.push({ type: 'streakUsed', soldier: s, id });
+    return true;
+  }
+
+  updateBarrages(dt) {
+    for (const b of this.barrages) {
+      b.t -= dt;
+      if (b.t > 0) continue;
+      b.t = 0.38;
+      b.shells--;
+      const x = b.x + (this.rng() - 0.5) * 8;
+      const z = b.z + (this.rng() - 0.5) * 8;
+      const hit = this.world.raycast(x, 30, z, 0, -1, 0, 40);
+      const y = hit ? 30 - hit.t : 0;
+      this.explode({ x, y: y + 0.15, z }, b.owner, 5.5, 110, 'barrage');
+    }
+    this.barrages = this.barrages.filter((b) => b.shells > 0);
+  }
+
+  throwGrenade(s, kind, cooked) {
+    const dir = dirFromAngles(s.yaw, Math.min(1.4, s.pitch + 0.12));
+    const eye = s.eye();
+    const spec = kind === 'frag' ? GRENADE : TACTICALS[kind];
+    const speed = GRENADE.speed;
+    // Start just ahead of the face, unless that would be inside a wall.
+    const ahead = this.world.raycast(eye.x, eye.y, eye.z, dir.x, dir.y, dir.z, 0.6);
+    const off = ahead ? Math.max(0, ahead.t - 0.1) : 0.5;
+    const g = {
+      id: this.nextId++, kind, owner: s,
+      x: eye.x + dir.x * off, y: eye.y + dir.y * off - 0.1, z: eye.z + dir.z * off,
+      vx: dir.x * speed + s.vel.x * 0.5, vy: dir.y * speed + 1.5, vz: dir.z * speed + s.vel.z * 0.5,
+      fuse: Math.max(0.05, spec.fuse - cooked),
+    };
+    this.projectiles.push(g);
+    this.events.push({ type: 'throw', soldier: s, kind });
+  }
+
+  updateProjectiles(dt) {
+    for (const g of this.projectiles) {
+      g.fuse -= dt;
+      g.vy -= 15 * dt;
+      const len = Math.hypot(g.vx, g.vy, g.vz) * dt;
+      if (len > 1e-5) {
+        const d = { x: (g.vx * dt) / len, y: (g.vy * dt) / len, z: (g.vz * dt) / len };
+        const hit = this.world.raycast(g.x, g.y - 0.07, g.z, d.x, d.y, d.z, len + 0.08);
+        if (hit) {
+          const t = Math.max(0, hit.t - 0.08);
+          g.x += d.x * t;
+          g.y += d.y * t;
+          g.z += d.z * t;
+          const speed = Math.hypot(g.vx, g.vy, g.vz);
+          if (speed > 3) this.events.push({ type: 'bounce', at: { x: g.x, y: g.y, z: g.z } });
+          if (hit.nx) g.vx *= -0.4;
+          else g.vx *= 0.72;
+          if (hit.ny) g.vy = Math.abs(g.vy) < 2 ? 0 : g.vy * -0.4;
+          else g.vy *= 0.72;
+          if (hit.nz) g.vz *= -0.4;
+          else g.vz *= 0.72;
+        } else {
+          g.x += g.vx * dt;
+          g.y += g.vy * dt;
+          g.z += g.vz * dt;
+        }
+        if (g.y < 0.08) {
+          g.y = 0.08;
+          g.vy = Math.abs(g.vy) * 0.3;
+        }
+      }
+      if (g.fuse <= 0) this.detonate(g);
+    }
+    this.projectiles = this.projectiles.filter((g) => g.fuse > 0);
+  }
+
+  detonate(g) {
+    const at = { x: g.x, y: g.y + 0.1, z: g.z };
+    if (g.kind === 'frag') {
+      this.explode(at, g.owner, GRENADE.radius, GRENADE.damage, 'frag');
+    } else if (g.kind === 'smoke') {
+      const spec = TACTICALS.smoke;
+      this.smokes.push({ id: g.id, x: at.x, y: at.y + 0.9, z: at.z, radius: spec.radius, duration: spec.duration, t: 0 });
+      this.events.push({ type: 'smoke', at });
+    } else {
+      this.events.push({ type: 'flash', at });
+      for (const s of this.soldiers) {
+        if (!s.alive) continue;
+        if (s.team === g.owner.team && s !== g.owner) continue;
+        const eye = s.eye();
+        const d = dist3(at, eye);
+        if (d > TACTICALS.flash.radius || !this.canSee(eye, at)) continue;
+        const look = dirFromAngles(s.yaw, s.pitch);
+        const facing = (look.x * (at.x - eye.x) + look.y * (at.y - eye.y) + look.z * (at.z - eye.z)) / (d || 1);
+        const power = (facing > 0.3 ? 3.2 : facing > -0.3 ? 1.6 : 0.6) * (1 - (d / TACTICALS.flash.radius) * 0.6);
+        s.blind = Math.max(s.blind, power);
+        this.events.push({ type: 'blinded', soldier: s, time: power, by: g.owner });
+      }
+    }
+  }
+
+  explode(at, owner, radius, damage, weapon) {
+    this.events.push({ type: 'explosion', at, radius });
+    for (const s of this.soldiers) {
+      if (!s.alive) continue;
+      if (s.team === owner.team && s !== owner) continue;
+      const c = s.chest();
+      const d = dist3(at, c);
+      if (d > radius) continue;
+      if (!this.world.lineOfSight(at, c) && !this.world.lineOfSight(at, s.eye())) continue;
+      let amount = damage * (1 - Math.pow(d / radius, 1.6));
+      if (s === owner) amount *= 0.6;
+      this.damage(s, amount, owner, { weapon, from: at, dist: dist3(owner.pos, s.pos), at: c });
+    }
+  }
+
+  end(winner) {
+    if (this.over) return;
+    this.over = true;
+    this.winner = winner;
+    this.events.push({ type: 'matchEnd', winner });
+  }
+}

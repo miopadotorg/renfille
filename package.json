@@ -1,0 +1,29 @@
+{
+  "name": "renfille",
+  "version": "1.0.0",
+  "description": "",
+  "scripts": {
+    "build": "node tools/build.mjs",
+    "test": "node --test tests/",
+    "sim": "node tools/sim.mjs"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/miopadotorg/renfille.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "bugs": {
+    "url": "https://github.com/miopadotorg/renfille/issues"
+  },
+  "homepage": "https://github.com/miopadotorg/renfille#readme",
+  "dependencies": {
+    "three": "^0.188.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  },
+  "type": "module",
+  "private": true
+}
