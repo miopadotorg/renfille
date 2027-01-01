@@ -15,6 +15,9 @@ import { Input } from './input.js';
 import { Hud } from './hud.js';
 import { Menu } from './menu.js';
 import { store, save } from './storage.js';
+import { Recorder, Replay } from './replay.js';
+import { Chatter } from './chatter.js';
+import { weaponName } from './hud.js';
 
 const STEP = 1 / 60;
 const METAL = new Set(['metal', 'metalwall', 'rust', 'hazard', 'containerRed', 'containerBlue', 'containerGreen', 'containerOrange', 'tank']);
@@ -36,6 +39,10 @@ class Game {
     this.input = new Input(canvas, store.settings);
     this.hud = new Hud(store.settings);
     this.viewmodel = new Viewmodel();
+    this.recorder = new Recorder();
+    this.chatter = new Chatter();
+    this.replay = null;
+    this.replayCorpses = [];
     this.state = 'menu';
     this.models = [];
     this.corpses = [];
@@ -59,6 +66,9 @@ class Game {
         if (this.state === 'menu') this.audio.startMusic();
       },
       settingsChanged: (key) => this.applySettings(key),
+      loadoutChanged: () => {
+        if (this.match?.player) this.match.opts.loadout = this.loadout();
+      },
     });
 
     this.input.onAction = (a) => this.action(a);
@@ -67,6 +77,7 @@ class Game {
       if (!document.pointerLockElement && this.state === 'playing' && !this.noLock) this.pause();
     });
     window.addEventListener('keydown', (e) => {
+      if (this.replay && (e.code === 'Space' || e.code === 'Enter')) this.endReplay();
       if (e.code === 'Escape') {
         if (this.state === 'playing') this.pause();
         else if (this.state === 'paused' && performance.now() - this.pausedAt > 400) this.resume();
@@ -146,6 +157,12 @@ class Game {
   }
 
   load(match) {
+    this.endReplay();
+    this.recorder.clear();
+    this.chatter.reset();
+    this.pending = null;
+    this.lastKill = null;
+    this.result = null;
     const sameMap = this.mapId === match.map.id;
     this.match = match;
     if (!sameMap) {
@@ -197,6 +214,10 @@ class Game {
     }
   }
 
+  loadout(c = store.choice) {
+    return { primary: c.primary, tactical: c.tactical, attach: { ...c.attach[c.primary] }, perk: c.perk };
+  }
+
   start(overrides = {}) {
     const c = { ...store.choice, ...overrides };
     this.audio.unlock();
@@ -204,7 +225,7 @@ class Game {
     const match = new Match({
       mapId: c.map, modeId: c.mode, difficulty: c.difficulty,
       allyDifficulty: c.ally === 'match' ? null : c.ally,
-      loadout: { primary: c.primary, tactical: c.tactical },
+      loadout: this.loadout(c),
       seed: overrides.seed ?? ((Math.random() * 1e9) | 0),
       limit: overrides.limit || 0,
     });
@@ -227,6 +248,7 @@ class Game {
     const mode = MODES.find((m) => m.id === c.mode);
     this.hud.banner(mode.name, mode.desc, '', 3);
     this.countdown = 4;
+    this.input.requireLock = !this.noLock;
     this.lock();
   }
 
@@ -248,6 +270,7 @@ class Game {
   }
 
   toMenu() {
+    this.endReplay();
     this.state = 'menu';
     this.input.active = false;
     this.me = null;
@@ -264,7 +287,8 @@ class Game {
     const me = this.me;
     if (a === 'pause') return this.pause();
     if (a === 'click') {
-      if (!me.alive && !m.mode.respawn) this.nextSpectate();
+      if (this.replay) this.endReplay();
+      else if (!me.alive && !m.mode.respawn) this.nextSpectate();
     } else if (a === 'order') {
       m.order = m.order === 'auto' ? 'follow' : m.order === 'follow' ? 'hold' : 'auto';
       if (m.order === 'hold') m.holdPoint = { ...me.pos };
@@ -310,6 +334,48 @@ class Game {
     return mat && METAL.has(mat) ? 'stepMetal' : 'step';
   }
 
+  startReplay({ killer, victim, at, from, to, speed, title, weapon }) {
+    const frames = this.recorder.range(from, to);
+    if (frames.length < 20 || !killer) return;
+    this.endReplay();
+    this.replay = new Replay(frames, { soldiers: this.match.soldiers, killer: killer.id, speed, title });
+    this.replayVictim = victim.id;
+    for (const c of this.corpses) c.group.visible = false;
+    document.getElementById('hud').classList.add('replay');
+    document.getElementById('killcam').hidden = false;
+    document.getElementById('killcam-title').textContent = title;
+    document.getElementById('killcam-sub').textContent = `${killer === this.me ? 'You' : killer.name} · ${weaponName(weapon)}`;
+    this.hud.death(null);
+  }
+
+  endReplay() {
+    if (!this.replay) return;
+    this.replay = null;
+    for (const c of this.replayCorpses) this.scene.remove(c.group);
+    this.replayCorpses = [];
+    for (const c of this.corpses) c.group.visible = true;
+    document.getElementById('hud').classList.remove('replay');
+    document.getElementById('killcam').hidden = true;
+    if (this.me && !this.me.alive && this.deathInfo) this.hud.death(this.deathInfo);
+    if (this.match.over) this.showEnd();
+  }
+
+  playShots(shots) {
+    const fx = this.effects;
+    for (const e of shots) {
+      const id = e.soldier.id;
+      const ghost = this.replay.ghosts[id];
+      const own = id === this.replay.killer;
+      const muzzle = this.muzzleOf(ghost);
+      if (own) this.viewmodel.fired(ghost.weapon.def || e.soldier.weapon.def);
+      else this.models[id].recoil = 1;
+      if (!e.quiet && !own) fx.sprite(fx.flashTex, muzzle, { size: 0.45, life: 0.05, additive: true });
+      this.audio.play(e.quiet ? 'quiet' : e.weapon, own ? { volume: 0.6, rate: this.replay.speed < 1 ? 0.75 : 1 } : { at: ghost.pos, volume: 0.8 });
+      e.ends.slice(0, 3).forEach((end) => fx.tracer(muzzle, end, '#ffe09a'));
+      for (const end of e.ends) if (end.flesh) fx.blood(end, e.origin);
+    }
+  }
+
   handle(events) {
     const m = this.match;
     const fx = this.effects;
@@ -317,7 +383,7 @@ class Game {
     const live = this.state === 'playing';
     const viewer = this.viewer;
     const sound = (name, soldier, volume = 1) => {
-      if (!live && this.state !== 'ended') return;
+      if ((!live && this.state !== 'ended') || this.replay) return;
       if (soldier === viewer) this.audio.play(name, { volume });
       else {
         const at = soldier.eye();
@@ -330,17 +396,25 @@ class Game {
     const banner = (title, sub, tone, seconds) => live && this.hud.banner(title, sub, tone, seconds);
 
     for (const e of events) {
+      if (me && live) {
+        const call = this.chatter.hear(e, m, me, this.input.yaw);
+        if (call) this.hud.radio(call);
+      }
       switch (e.type) {
         case 'shot': {
+          if (this.replay) break;
           const s = e.soldier;
           const own = s === viewer && s === me;
-          sound(e.weapon, s, own ? 0.6 : 0.9);
+          if (e.quiet) sound('quiet', s, own ? 0.7 : 0.8);
+          else sound(e.weapon, s, own ? 0.6 : 0.9);
           const muzzle = this.muzzleOf(s);
           if (own) this.viewmodel.fired(s.weapon.def);
           else {
             this.models[s.id].recoil = 1;
-            fx.sprite(fx.flashTex, muzzle, { size: 0.45, life: 0.05, additive: true });
-            fx.light(muzzle, '#ffb860', 12, 0.07);
+            if (!e.quiet) {
+              fx.sprite(fx.flashTex, muzzle, { size: 0.45, life: 0.05, additive: true });
+              fx.light(muzzle, '#ffb860', 12, 0.07);
+            }
           }
           fx.casing(
             own ? { x: muzzle.x, y: muzzle.y - 0.03, z: muzzle.z } : muzzle,
@@ -352,7 +426,7 @@ class Game {
             if (!end.flesh && end.normal) fx.impact(end, end.normal, end.mat);
           }
           if (me && s.team !== me.team) {
-            this.hud.ping(s.id);
+            if (!e.quiet && s.perk !== 'ghost') this.hud.ping(s.id);
             // Near misses crack past the ear.
             const cam = this.camera.position;
             const d = e.ends[0];
@@ -368,7 +442,7 @@ class Game {
           break;
         }
         case 'hit': {
-          if (e.at && e.victim !== viewer) fx.blood(e.at, e.from);
+          if (e.at && e.victim !== viewer && !this.replay) fx.blood(e.at, e.from);
           if (me && e.attacker === me && e.victim !== me) {
             this.hud.hitmarker(e.killed, e.headshot);
             this.audio.play(e.headshot ? 'head' : 'hit', { volume: 0.7 });
@@ -385,11 +459,13 @@ class Game {
           if (e.victim !== me) {
             const p = e.victim.pos;
             const corpse = new Corpse(model, e.from ? { x: p.x - e.from.x, z: p.z - e.from.z } : null);
+            corpse.group.visible = !this.replay;
             this.scene.add(corpse.group);
             this.corpses.push(corpse);
           }
           if (!me) break;
           this.hud.feed(e, me);
+          if (e.killer) this.lastKill = { killer: e.killer, victim: e.victim, weapon: e.weapon, at: m.time };
           if (e.killer === me) {
             this.audio.play('kill', { volume: 0.8 });
             this.hud.medal(e.medals);
@@ -400,6 +476,12 @@ class Game {
             this.deathInfo = { killer: e.killer, weapon: e.weapon, headshot: e.headshot, dist: e.dist, t: 0 };
             this.hud.death(this.deathInfo);
             this.input.clear();
+            if (e.killer && e.killer !== me && store.settings.killcam) {
+              this.pending = {
+                killer: e.killer, victim: me, weapon: e.weapon, when: m.time + 0.9,
+                from: m.time - 2.2, to: m.time + 0.35, speed: 1, title: 'Killcam',
+              };
+            }
           }
           break;
         }
@@ -408,6 +490,8 @@ class Game {
           break;
         case 'spawn':
           if (e.soldier === me) {
+            this.pending = null;
+            this.endReplay();
             this.input.yaw = me.yaw;
             this.input.pitch = 0;
             this.input.clear();
@@ -447,8 +531,16 @@ class Game {
           sound('land', e.soldier, Math.min(1, e.speed / 10));
           if (e.soldier === me) this.viewmodel.land = Math.min(1, e.speed / 8);
           break;
-        case 'footstep':
-          sound(this.surface(e.soldier), e.soldier, e.soldier === viewer ? (e.loud ? 0.3 : 0.18) : e.loud ? 1 : 0.6);
+        case 'footstep': {
+          const soft = e.soldier.perk === 'lightfoot' ? 0.2 : 1;
+          sound(this.surface(e.soldier), e.soldier, soft * (e.soldier === viewer ? (e.loud ? 0.3 : 0.18) : e.loud ? 1 : 0.6));
+          break;
+        }
+        case 'ammo':
+          sound('shell', e.soldier, 0.9);
+          break;
+        case 'pickup':
+          sound('swap', e.soldier, 1);
           break;
         case 'bounce':
           at('bounce', e.at, 0.8);
@@ -520,6 +612,10 @@ class Game {
         }
         case 'roundStart':
           if (!me) break;
+          this.pending = null;
+          this.endReplay();
+          this.recorder.clear();
+          this.lastKill = null;
           this.countdown = 4;
           this.deathInfo = null;
           this.spectate = null;
@@ -537,6 +633,10 @@ class Game {
           banner(e.winner < 0 ? 'Round drawn' : won ? 'Round won' : 'Round lost', `${m.mode.score[me.team]} – ${m.mode.score[1 - me.team]}`, e.winner < 0 ? '' : won ? 'ally' : 'foe', 3.5);
           this.audio.play(won ? 'capture' : 'lost');
           this.audio.say(e.winner < 0 ? 'Draw' : won ? 'Round won' : 'Round lost');
+          const k = this.lastKill;
+          if (k && m.time - k.at < 1 && store.settings.killcam && e.winner >= 0) {
+            this.pending = { ...k, when: m.time + 0.6, from: k.at - 1.3, to: k.at + 0.4, speed: 0.55, title: 'Round-winning kill' };
+          }
           break;
         }
         case 'go':
@@ -581,13 +681,22 @@ class Game {
       outcome, gained, before, after: career.xp,
       lines: [`${me.kills} kills`, `${me.deaths} deaths`, `${this.stats.headshots} headshots`, `×${skill} difficulty bonus`],
     };
-    clearTimeout(this.endTimer);
-    this.endTimer = setTimeout(() => {
-      if (this.state !== 'ended' || this.match !== m) return;
-      if (document.pointerLockElement) document.exitPointerLock();
-      this.hud.show(false);
-      this.menu.end(m, result);
-    }, 2200);
+    this.result = result;
+    this.pending = null;
+    this.endReplay();
+    const k = this.lastKill;
+    const final = k && m.time - k.at < 2.5 && store.settings.killcam;
+    this.endAt = this.clock + (final ? 30 : 2.2);
+    if (final) this.pending = { ...k, when: m.time, from: k.at - 1.4, to: k.at + 0.1, speed: 0.4, title: 'Final killcam' };
+  }
+
+  showEnd() {
+    if (this.state !== 'ended' || !this.result) return;
+    const result = this.result;
+    this.result = null;
+    if (document.pointerLockElement) document.exitPointerLock();
+    this.hud.show(false);
+    this.menu.end(this.match, result);
   }
 
   step() {
@@ -616,7 +725,9 @@ class Game {
     } else {
       m.step(STEP);
     }
-    this.handle(m.takeEvents());
+    const events = m.takeEvents();
+    if (me && !m.over) this.recorder.push(m, events);
+    this.handle(events);
   }
 
   updateCamera(dt, alpha) {
@@ -632,6 +743,12 @@ class Game {
       cam.lookAt(0, 0.5, 0);
       fov = 55;
       this.viewer = null;
+    } else if (this.replay) {
+      const g = this.replay.ghosts[this.replay.killer];
+      this.viewer = g;
+      cam.position.set(g.pos.x, g.pos.y + g.height - 0.18, g.pos.z);
+      cam.rotation.set(clamp(g.pitch + g.punchPitch, -1.55, 1.55), g.yaw + g.punchYaw, 0);
+      if (g.weapon.def && g.adsT > 0) fov = lerp(fov, Math.min(fov, g.weapon.def.adsFov), g.adsT);
     } else {
       const spectating = !me.alive && !m.mode.respawn;
       if (spectating && (!this.spectate || !this.spectate.alive)) {
@@ -692,7 +809,24 @@ class Game {
 
   updateModels(dt, alpha) {
     const m = this.match;
-    for (let i = 0; i < m.soldiers.length; i++) {
+    if (this.replay) {
+      const rate = dt * this.replay.speed;
+      for (const g of this.replay.ghosts) {
+        const model = this.models[g.id];
+        const wasAlive = model.root.visible;
+        model.root.visible = g.alive && g.id !== this.replay.killer;
+        if (g.alive) model.update(g, g.pos, rate);
+        else if (wasAlive && g.id === this.replayVictim) {
+          const k = this.replay.ghosts[this.replay.killer].pos;
+          const corpse = new Corpse(model, { x: g.pos.x - k.x, z: g.pos.z - k.z });
+          corpse.group.visible = true;
+          this.scene.add(corpse.group);
+          this.replayCorpses.push(corpse);
+        }
+      }
+      for (const c of this.replayCorpses) c.update(rate);
+    }
+    for (let i = 0; i < (this.replay ? 0 : m.soldiers.length); i++) {
       const s = m.soldiers[i];
       const model = this.models[i];
       model.root.visible = s.alive && s !== this.viewer;
@@ -740,8 +874,24 @@ class Game {
     }
     const alpha = clamp(this.acc / STEP, 0, 1);
     const fdt = running ? dt : 0;
+    if (this.pending && running && (this.state === 'ended' || this.match.time >= this.pending.when)) {
+      const p = this.pending;
+      this.pending = null;
+      this.startReplay(p);
+    }
+    let replayShots = null;
+    if (this.replay && running) {
+      replayShots = this.replay.update(fdt);
+      // Hold the last frame briefly before cutting away.
+      if (this.replay.done) {
+        this.replay.hold = (this.replay.hold || 0) + fdt;
+        if (this.replay.hold > 0.45) this.endReplay();
+      }
+    }
+    if (this.state === 'ended' && !this.replay && this.clock >= this.endAt) this.showEnd();
     this.updateCamera(fdt, alpha);
     this.updateModels(fdt, alpha);
+    if (this.replay && replayShots) this.playShots(replayShots);
 
     const match = this.match;
     const me = this.me;
@@ -750,11 +900,14 @@ class Game {
     this.effects.syncGrenades(match.projectiles, fdt);
     this.effects.syncZones(match.mode.zones, me?.team ?? 0, this.clock);
     this.effects.syncBarrages(match.barrages);
+    this.effects.syncDrops(match.drops, this.clock);
     this.effects.update(fdt, this.camera.position);
 
     const look = this.input.takeLook();
-    this.showGun = !!me && me.alive && this.state !== 'ended';
-    if (this.showGun) this.viewmodel.update(me, fdt, look);
+    const ghost = this.replay ? this.replay.ghosts[this.replay.killer] : null;
+    this.showGun = ghost ? ghost.alive && !!ghost.weapon.def : !!me && me.alive && this.state !== 'ended';
+    if (this.showGun) this.viewmodel.update(ghost || me, ghost ? fdt * this.replay.speed : fdt, ghost ? {} : look);
+    document.getElementById('clickme').hidden = !(this.state === 'playing' && !this.noLock && !document.pointerLockElement && !this.input.usingPad && !this.input.touch);
 
     if (!me) return;
     this.audio.setListener(this.camera.position, this.camera.rotation.y, this.camera.rotation.x);
@@ -767,7 +920,7 @@ class Game {
         this.audio.play('beep');
       }
     }
-    if (!me.alive && this.deathInfo) {
+    if (!me.alive && this.deathInfo && !this.replay) {
       this.hud.deathTimer(
         match.mode.respawn
           ? `Respawning in ${Math.max(0, me.respawnT).toFixed(1)}`
@@ -777,8 +930,9 @@ class Game {
     this.hud.scoreboard(match, this.input.active && this.input.keys.has('Tab'));
     this.hud.update(fdt, {
       match, me, camera: this.camera, yaw: this.camera.rotation.y, order: match.order, fps: this.fps,
-      audio: this.audio, spectating: this.viewer !== me ? this.viewer : null,
-      viewScoped: me.alive && this.viewmodel.scoped && this.showGun,
+      audio: this.audio, spectating: this.viewer !== me && !ghost ? this.viewer : null,
+      viewScoped: (me.alive || !!ghost) && this.viewmodel.scoped && this.showGun,
+      scopeZoom: this.viewmodel.scopeZoom,
     });
   }
 

@@ -53,6 +53,21 @@ function scope(g, y, z, len, r) {
   part(g, new THREE.CircleGeometry(r * 1.15, 18), lens, 0, y, z + len * 0.585);
 }
 
+// Fits the chosen optic and returns the height of its sight line.
+function sights(g, attach, base, at) {
+  const pick = !attach.optic || attach.optic === 'stock' ? base : attach.optic;
+  if (pick === 'reflex') {
+    reflex(g, at.rail + 0.058, at.z);
+    return at.rail + 0.058;
+  }
+  if (pick === 'x4') {
+    scope(g, at.rail + 0.046, at.z, 0.18, 0.024);
+    return at.rail + 0.046;
+  }
+  ironSights(g, at.rail + 0.04, at.front, at.rear);
+  return at.rail + 0.04;
+}
+
 const grip = (g, material = POLY()) => {
   box(g, 0.042, 0.12, 0.055, material, 0, -0.055, 0.012, 0.32);
   box(g, 0.01, 0.012, 0.07, DARK(), 0, -0.03, -0.045);
@@ -60,7 +75,7 @@ const grip = (g, material = POLY()) => {
 };
 
 const builders = {
-  harrier(g) {
+  harrier(g, attach) {
     box(g, 0.062, 0.085, 0.34, DARK(), 0, 0.035, -0.06);
     box(g, 0.05, 0.028, 0.32, STEEL(), 0, 0.088, -0.07);
     box(g, 0.07, 0.07, 0.24, TAN(), 0, 0.038, -0.34);
@@ -75,10 +90,10 @@ const builders = {
     box(magazine, 0.038, 0.085, 0.072, DARK(), 0, -0.122, -0.158, -0.34);
     g.add(magazine);
     box(g, 0.02, 0.018, 0.05, STEEL(), 0.038, 0.07, 0.02);
-    reflex(g, 0.148, -0.05);
-    return { muzzle: -0.71, sight: 0.148, mag: magazine, fore: -0.33 };
+    const sight = sights(g, attach, 'reflex', { rail: 0.09, z: -0.05, front: -0.43, rear: 0.06 });
+    return { muzzle: -0.71, sight, mag: magazine, fore: -0.33, bore: 0.045 };
   },
-  sparrow(g) {
+  sparrow(g, attach) {
     box(g, 0.062, 0.095, 0.3, POLY(), 0, 0.035, -0.07);
     box(g, 0.05, 0.024, 0.28, DARK(), 0, 0.093, -0.07);
     tube(g, 0.027, 0.12, DARK(), 0, 0.045, -0.27);
@@ -91,10 +106,10 @@ const builders = {
     const magazine = new THREE.Group();
     box(magazine, 0.034, 0.18, 0.052, STEEL(), 0, -0.1, -0.09, -0.05);
     g.add(magazine);
-    ironSights(g, 0.14, -0.2, 0.05);
-    return { muzzle: -0.41, sight: 0.14, mag: magazine, fore: -0.2 };
+    const sight = sights(g, attach, 'iron', { rail: 0.1, z: -0.06, front: -0.2, rear: 0.05 });
+    return { muzzle: -0.41, sight, mag: magazine, fore: -0.2, bore: 0.045 };
   },
-  mauler(g) {
+  mauler(g, attach) {
     box(g, 0.065, 0.09, 0.28, DARK(), 0, 0.035, -0.03);
     tube(g, 0.019, 0.46, STEEL(), 0, 0.062, -0.4);
     tube(g, 0.017, 0.4, DARK(), 0, 0.018, -0.37);
@@ -105,8 +120,8 @@ const builders = {
     box(g, 0.052, 0.085, 0.24, WOOD(), 0, -0.002, 0.24, 0.1);
     box(g, 0.056, 0.11, 0.028, DARK(), 0, -0.016, 0.37);
     grip(g, WOOD());
-    ironSights(g, 0.108, -0.6, 0.02);
-    return { muzzle: -0.64, sight: 0.108, pump, fore: -0.36 };
+    const sight = sights(g, attach, 'iron', { rail: 0.068, z: -0.04, front: -0.6, rear: 0.02 });
+    return { muzzle: -0.64, sight, pump, fore: -0.36, bore: 0.062 };
   },
   longbow(g) {
     box(g, 0.06, 0.08, 0.4, OLIVE(), 0, 0.03, -0.08);
@@ -125,9 +140,9 @@ const builders = {
     g.add(bolt);
     for (const x of [-0.035, 0.035]) tube(g, 0.006, 0.2, STEEL(), x, -0.006, -0.42);
     scope(g, 0.135, -0.07, 0.3, 0.028);
-    return { muzzle: -0.86, sight: 0.135, mag: magazine, bolt, fore: -0.3 };
+    return { muzzle: -0.86, sight: 0.135, mag: magazine, bolt, fore: -0.3, bore: 0.045 };
   },
-  kite(g) {
+  kite(g, attach) {
     box(g, 0.06, 0.082, 0.36, TAN(), 0, 0.034, -0.07);
     box(g, 0.062, 0.06, 0.22, DARK(), 0, 0.034, -0.36);
     tube(g, 0.014, 0.3, STEEL(), 0, 0.042, -0.6);
@@ -138,10 +153,10 @@ const builders = {
     const magazine = new THREE.Group();
     box(magazine, 0.04, 0.12, 0.085, DARK(), 0, -0.07, -0.13, -0.08);
     g.add(magazine);
-    scope(g, 0.132, -0.06, 0.2, 0.026);
-    return { muzzle: -0.81, sight: 0.132, mag: magazine, fore: -0.34 };
+    const sight = sights(g, attach, 'x4', { rail: 0.08, z: -0.06, front: -0.45, rear: 0.06 });
+    return { muzzle: -0.81, sight, mag: magazine, fore: -0.34, bore: 0.042 };
   },
-  bulwark(g) {
+  bulwark(g, attach) {
     box(g, 0.084, 0.11, 0.4, DARK(), 0, 0.035, -0.06);
     box(g, 0.07, 0.03, 0.34, STEEL(), 0, 0.103, -0.07);
     box(g, 0.082, 0.074, 0.22, OLIVE(), 0, 0.028, -0.37);
@@ -155,9 +170,8 @@ const builders = {
     box(magazine, 0.112, 0.02, 0.132, DARK(), -0.015, -0.035, -0.13);
     g.add(magazine);
     for (const x of [-0.045, 0.045]) tube(g, 0.007, 0.24, STEEL(), x, -0.01, -0.52);
-    box(g, 0.014, 0.05, 0.12, DARK(), 0, 0.14, -0.28);
-    reflex(g, 0.168, -0.04);
-    return { muzzle: -0.81, sight: 0.168, mag: magazine, fore: -0.37 };
+    const sight = sights(g, attach, 'reflex', { rail: 0.11, z: -0.04, front: -0.3, rear: 0.08 });
+    return { muzzle: -0.81, sight, mag: magazine, fore: -0.37, bore: 0.055 };
   },
   pike(g) {
     const slide = new THREE.Group();
@@ -171,7 +185,7 @@ const builders = {
     const magazine = new THREE.Group();
     box(magazine, 0.03, 0.04, 0.045, DARK(), 0, -0.115, 0.035, 0.32);
     g.add(magazine);
-    return { muzzle: -0.2, sight: 0.092, mag: magazine, slide, fore: null };
+    return { muzzle: -0.2, sight: 0.092, mag: magazine, slide, fore: null, bore: 0.045 };
   },
   knife(g) {
     box(g, 0.01, 0.045, 0.2, mat('#c9d1da', 0.9, 0.25), 0, 0.02, -0.15);
@@ -181,9 +195,22 @@ const builders = {
   },
 };
 
-export function buildGun(id) {
+export function buildGun(id, attach = {}) {
   const g = new THREE.Group();
-  const info = (builders[id] || builders.harrier)(g);
+  const info = (builders[id] || builders.harrier)(g, attach);
+  if (attach.muzzle === 'suppressor') {
+    tube(g, 0.026, 0.17, DARK(), 0, info.bore, info.muzzle - 0.07);
+    info.muzzle -= 0.15;
+  } else if (attach.muzzle === 'compensator') {
+    box(g, 0.044, 0.044, 0.07, STEEL(), 0, info.bore, info.muzzle - 0.02);
+    for (const dz of [-0.01, 0.015]) box(g, 0.048, 0.012, 0.01, DARK(), 0, info.bore + 0.018, info.muzzle - 0.02 + dz);
+    info.muzzle -= 0.055;
+  }
+  if (info.mag && attach.mag === 'extended') info.mag.scale.y = 1.32;
+  if (info.mag && attach.mag === 'fast') box(info.mag, 0.048, 0.024, 0.09, TAN(), 0, -0.07, -0.13);
+  if (attach.grip === 'foregrip' && info.fore !== null) {
+    box(g, 0.032, 0.095, 0.036, POLY(), 0, -0.045, info.fore + 0.02, -0.12);
+  }
   g.userData = { id, ...info };
   return g;
 }

@@ -82,6 +82,8 @@ export class Audio {
     B.kite = gun(0.65, { crack: 34, body: 2000, thump: 16, tone: 115, tail: 9 });
     B.pike = gun(0.35, { crack: 55, body: 2600, thump: 28, tone: 160, tail: 20, gain: 0.8 });
 
+    B.quiet = this.buffer(0.22, (t, noise, lp) => (lp(noise(), 1300) * 2.2 * e(t, 30) + sin(t, 110) * e(t, 40) * 0.5) * 0.7);
+
     const clicks = (dur, times, f = 2400) =>
       this.buffer(dur, (t, noise) => {
         let v = 0;

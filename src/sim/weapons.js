@@ -74,3 +74,69 @@ export function damageAt(def, dist) {
   if (dist >= def.far) return def.minDamage;
   return def.damage + ((def.minDamage - def.damage) * (dist - def.near)) / (def.far - def.near);
 }
+
+// Gunsmith. Each slot takes one attachment.
+export const ATTACHMENTS = {
+  optic: {
+    name: 'Optic',
+    options: {
+      stock: { name: 'Standard', desc: 'The sight it ships with.' },
+      reflex: { name: 'Reflex', desc: 'Open red dot.', mod: { sight: 'reflex' } },
+      x4: { name: '4× scope', desc: 'Long range zoom, slower to aim.', mod: { sight: 'scope4', adsFov: 30 }, mul: { adsTime: 1.15 } },
+    },
+  },
+  muzzle: {
+    name: 'Muzzle',
+    options: {
+      none: { name: 'None', desc: 'No change.' },
+      suppressor: { name: 'Suppressor', desc: 'Quiet, off enemy radar, shorter range.', mod: { quiet: true }, mul: { near: 0.8, far: 0.85 } },
+      compensator: { name: 'Compensator', desc: 'Less climb, wider hip fire.', mul: { kickUp: 0.74, hip: 1.12 } },
+    },
+  },
+  mag: {
+    name: 'Magazine',
+    options: {
+      none: { name: 'Standard', desc: 'No change.' },
+      extended: { name: 'Extended', desc: 'Half again as many rounds, slower.', mul: { mag: 1.5, reserve: 1.25, reload: 1.12, adsTime: 1.08 } },
+      fast: { name: 'Quick mag', desc: 'Much faster reloads.', mul: { reload: 0.72 } },
+    },
+  },
+  grip: {
+    name: 'Grip and stock',
+    options: {
+      none: { name: 'Standard', desc: 'No change.' },
+      foregrip: { name: 'Foregrip', desc: 'Steadier, slower to aim.', mul: { kickSide: 0.55, kickUp: 0.9, adsTime: 1.1 } },
+      light: { name: 'Light stock', desc: 'Aim and move faster, kicks more.', mul: { adsTime: 0.74, move: 1.05, kickUp: 1.14 } },
+    },
+  },
+};
+
+export const PERKS = {
+  quickhands: { name: 'Quick Hands', desc: 'Reload and switch weapons 30% faster.' },
+  flak: { name: 'Blast Vest', desc: 'Take half damage from explosions.' },
+  ghost: { name: 'Ghost', desc: 'Hidden from Recon Sweep and enemy radar.' },
+  lightfoot: { name: 'Light Foot', desc: 'Silent footsteps and faster sprint.' },
+  medic: { name: 'Field Medic', desc: 'Health starts returning much sooner.' },
+  scavenger: { name: 'Scavenger', desc: 'Kills give back ammo and grenades.' },
+};
+
+// The weapon as fitted: a copy of the base stats with attachments applied.
+export function fitWeapon(id, attach = {}, perk) {
+  const def = { ...WEAPONS[id], attach: {} };
+  for (const [slot, group] of Object.entries(ATTACHMENTS)) {
+    let pick = attach[slot];
+    const fixedOptic = slot === 'optic' && (id === 'longbow' || id === 'pike');
+    if (!group.options[pick] || fixedOptic || (slot === 'grip' && id === 'pike')) pick = Object.keys(group.options)[0];
+    def.attach[slot] = pick;
+    const a = group.options[pick];
+    Object.assign(def, a.mod);
+    for (const [k, v] of Object.entries(a.mul || {})) def[k] *= v;
+  }
+  def.mag = Math.round(def.mag);
+  def.reserve = Math.round(def.reserve);
+  if (perk === 'quickhands') {
+    def.reload *= 0.7;
+    def.swap *= 0.7;
+  }
+  return def;
+}

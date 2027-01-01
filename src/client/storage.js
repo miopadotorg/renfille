@@ -2,12 +2,12 @@
 const KEY = 'renfille.v1';
 
 export const DEFAULT_SETTINGS = {
-  sensitivity: 1, adsSensitivity: 0.8, fov: 80, invertY: false, volume: 0.8, sfx: 1, music: 0.6,
-  announcer: true, hrtf: true, quality: 'high', showFps: false, toggleAds: false, toggleCrouch: false,
+  sensitivity: 1, adsSensitivity: 0.8, fov: 92, invertY: false, volume: 0.8, sfx: 1, music: 0.6,
+  announcer: true, hrtf: true, quality: 'high', showFps: false, killcam: true, toggleAds: false, toggleCrouch: false,
 };
 
 export const DEFAULT_CHOICE = {
-  mode: 'tdm', map: 'foundry', difficulty: 'regular', ally: 'match', primary: 'harrier', tactical: 'flash',
+  mode: 'tdm', map: 'foundry', difficulty: 'regular', ally: 'match', primary: 'harrier', tactical: 'flash', attach: {}, perk: 'quickhands',
 };
 
 const EMPTY_CAREER = { xp: 0, kills: 0, deaths: 0, wins: 0, losses: 0, draws: 0, matches: 0, headshots: 0, bestStreak: 0 };

@@ -99,16 +99,17 @@ export class SoldierModel {
     this.recoil = 0;
   }
 
-  setWeapon(id) {
-    if (this.weaponId === id) return;
-    this.weaponId = id;
+  setWeapon(id, attach = {}) {
+    const key = id + Object.values(attach).join();
+    if (this.weaponKey === key) return;
+    this.weaponKey = key;
     if (this.gun) this.gunMount.remove(this.gun);
-    if (!this.guns.has(id)) {
-      const g = buildGun(id);
+    if (!this.guns.has(key)) {
+      const g = buildGun(id, attach);
       g.traverse((o) => (o.castShadow = true));
-      this.guns.set(id, g);
+      this.guns.set(key, g);
     }
-    this.gun = this.guns.get(id);
+    this.gun = this.guns.get(key);
     this.gunMount.add(this.gun);
   }
 
@@ -118,7 +119,8 @@ export class SoldierModel {
   }
 
   update(s, pos, dt) {
-    this.setWeapon(s.meleeT > 0 ? 'knife' : s.weapon.def.id);
+    if (s.meleeT > 0) this.setWeapon('knife');
+    else this.setWeapon(s.weapon.def.id, s.weapon.def.attach);
     this.root.position.set(pos.x, pos.y, pos.z);
     this.root.rotation.y = s.yaw;
 

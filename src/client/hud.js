@@ -67,6 +67,7 @@ export class Hud {
     $('feed').innerHTML = '';
     $('medals').innerHTML = '';
     $('xp').textContent = '';
+    $('radio').innerHTML = '';
     $('banner').className = '';
     $('death').hidden = true;
     $('scoreboard').hidden = true;
@@ -130,6 +131,15 @@ export class Hud {
     feed.prepend(row);
     while (feed.children.length > 5) feed.lastChild.remove();
     setTimeout(() => row.remove(), 6000);
+  }
+
+  radio(call) {
+    const row = document.createElement('div');
+    row.innerHTML = `<b>${esc(call.name)}</b>${esc(call.text)}`;
+    const box = $('radio');
+    box.append(row);
+    while (box.children.length > 3) box.firstChild.remove();
+    setTimeout(() => row.remove(), 4000);
   }
 
   medal(names) {
@@ -220,6 +230,8 @@ export class Hud {
       if (viewer.reloading > 0) hint = 'Reloading';
       else if (weapon.mag === 0 && weapon.reserve === 0) hint = 'No ammo · press 2';
       else if (weapon.mag <= weapon.def.mag * 0.2) hint = 'R to reload';
+      const drop = viewer.alive && match.dropNear(viewer);
+      if (drop && !viewer.weapons.some((w) => w.def.id === drop.weapon)) hint = `E · Pick up ${weaponName(drop.weapon)}`;
       this.set('hint', hint);
     }
     this.set('streaks', STREAKS.map((s, i) => {
@@ -370,6 +382,7 @@ export class Hud {
     this.flash = Math.max(0, this.flash - dt);
     $('flash').style.opacity = String(clamp(this.flash / 1.2, 0, 0.97));
     $('scope').hidden = !viewScoped;
+    $('scope').classList.toggle('x4', ctx.scopeZoom === 'scope4');
 
     // Medals and banners, one at a time.
     this.medalT -= dt;
@@ -456,7 +469,7 @@ export class Hud {
     for (const s of match.soldiers) {
       if (!s.alive || s === me) continue;
       if (s.team === me.team) arrow(s, BLUE, 1);
-      else if (match.recon[me.team] > 0) arrow(s, RED, 1);
+      else if (match.recon[me.team] > 0 && s.perk !== 'ghost') arrow(s, RED, 1);
       else if (this.pings.has(s.id)) {
         g.globalAlpha = Math.min(1, this.pings.get(s.id));
         g.fillStyle = RED;

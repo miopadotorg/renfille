@@ -7,7 +7,7 @@ import { NavGrid } from './nav.js';
 import { Soldier, emptyCmd } from './soldier.js';
 import { BotBrain } from './bot.js';
 import { createMode } from './modes.js';
-import { damageAt, GRENADE, TACTICALS, MELEE, PRIMARIES } from './weapons.js';
+import { damageAt, fitWeapon, GRENADE, TACTICALS, MELEE, PRIMARIES, ATTACHMENTS, PERKS } from './weapons.js';
 
 export const STREAKS = [
   { id: 'recon', kills: 3, name: 'Recon Sweep' },
@@ -17,7 +17,8 @@ export const STREAKS = [
 
 const ALLY_NAMES = ['Rook', 'Sable', 'Juno', 'Wren', 'Dakota', 'Nilam'];
 const ENEMY_NAMES = ['Flint', 'Marrow', 'Vex', 'Hollow', 'Grit', 'Cinder'];
-const RESPAWN = 3.5;
+const RESPAWN = 3.8;
+const DROP_LIFE = 20;
 
 const levelCache = new Map();
 function loadLevel(mapId) {
@@ -93,6 +94,7 @@ export class Match {
     this.projectiles = [];
     this.smokes = [];
     this.barrages = [];
+    this.drops = [];
     this.recon = [0, 0];
     this.nextId = 1;
     this.over = false;
@@ -133,6 +135,7 @@ export class Match {
     this.projectiles.length = 0;
     this.smokes.length = 0;
     this.barrages.length = 0;
+    this.drops.length = 0;
     this.recon = [0, 0];
     const used = [0, 0];
     for (const s of this.soldiers) {
@@ -158,7 +161,18 @@ export class Match {
     let primary = this.rng.pick(pool);
     if (this.opts.mapId === 'saltmarket' && primary === 'longbow') primary = 'harrier';
     if (!PRIMARIES.includes(primary)) primary = 'harrier';
-    s.loadout = { primary, tactical: this.rng.chance(0.5) ? 'smoke' : 'flash' };
+    // Better bots build better guns.
+    const tuned = bot.skill.err < 0.07 ? 0.75 : bot.skill.err < 0.1 ? 0.4 : 0.1;
+    const attach = {};
+    for (const [slot, group] of Object.entries(ATTACHMENTS)) {
+      if (slot !== 'optic' && this.rng.chance(tuned)) attach[slot] = this.rng.pick(Object.keys(group.options));
+    }
+    s.loadout = {
+      primary,
+      tactical: this.rng.chance(0.5) ? 'smoke' : 'flash',
+      attach,
+      perk: this.rng.chance(tuned + 0.2) ? this.rng.pick(Object.keys(PERKS)) : null,
+    };
   }
 
   step(dt, playerCmd) {
@@ -179,9 +193,11 @@ export class Match {
       if (!live) cmd = { ...emptyCmd(), yaw: cmd.yaw, pitch: cmd.pitch, slot: cmd.slot };
       s.move(this.world, cmd, dt, this.events, this.time);
       s.act(this, cmd, dt);
+      if (live && s.alive) this.touchDrops(s, cmd);
       s.prev = { ...cmd };
       // Health regenerates after a few seconds out of the fight.
-      if (s.alive && s.hp < 100 && this.time - s.lastHurt > 4.5) s.hp = Math.min(100, s.hp + 45 * dt);
+      const delay = s.perk === 'medic' ? 2.4 : 4.5;
+      if (s.alive && s.hp < 100 && this.time - s.lastHurt > delay) s.hp = Math.min(100, s.hp + 45 * dt);
       for (const streak of STREAKS) {
         if (s.isBot && s.rewards?.has(streak.id) && this.rng.chance(dt * 0.6)) this.useStreak(s, streak.id);
       }
@@ -189,6 +205,8 @@ export class Match {
 
     this.updateProjectiles(dt);
     this.updateBarrages(dt);
+    for (const d of this.drops) d.t += dt;
+    this.drops = this.drops.filter((d) => d.t < DROP_LIFE);
     for (const smoke of this.smokes) smoke.t += dt;
     this.smokes = this.smokes.filter((s) => s.t < s.duration);
     for (let team = 0; team < 2; team++) if (this.recon[team] > 0) this.recon[team] -= dt;
@@ -206,8 +224,8 @@ export class Match {
     this.sounds = [];
     for (let i = Math.min(firstEvent, this.events.length); i < this.events.length; i++) {
       const e = this.events[i];
-      if (e.type === 'shot') this.sounds.push({ soldier: e.soldier, range: 48 });
-      else if (e.type === 'footstep' && e.loud) this.sounds.push({ soldier: e.soldier, range: 11 });
+      if (e.type === 'shot') this.sounds.push({ soldier: e.soldier, range: e.quiet ? 13 : 48 });
+      else if (e.type === 'footstep' && e.loud && e.soldier.perk !== 'lightfoot') this.sounds.push({ soldier: e.soldier, range: 11 });
       else if (e.type === 'reload') this.sounds.push({ soldier: e.soldier, range: 8 });
     }
   }
@@ -313,7 +331,7 @@ export class Match {
         this.nearMiss(shooter, origin, dir, best);
       }
     }
-    this.events.push({ type: 'shot', soldier: shooter, weapon: def.id, origin, ends });
+    this.events.push({ type: 'shot', soldier: shooter, weapon: def.id, quiet: !!def.quiet, origin, ends });
     for (const [victim, h] of hits) {
       this.damage(victim, h.amount, shooter, { headshot: h.headshot, weapon: def.id, dist: h.dist, at: h.at });
     }
@@ -371,6 +389,7 @@ export class Match {
     victim.rewards = new Set();
     victim.killedBy = attacker;
     victim.diedAt = this.time;
+    this.drop(victim);
     const medals = [];
     const killer = attacker && attacker !== victim ? attacker : null;
     if (killer) {
@@ -396,6 +415,11 @@ export class Match {
       }
       if (killer.hp < 30) medal('Survivor', 25);
       this.firstBlood = true;
+      if (killer.perk === 'scavenger' && killer.alive) {
+        const w = killer.weapons[0];
+        w.reserve = Math.min(w.def.reserve, w.reserve + w.def.mag);
+        if (killer.kills % 2 === 0) killer.grenades = Math.min(GRENADE.count, killer.grenades + 1);
+      }
       this.award(killer, points);
       for (const s of STREAKS) {
         if (killer.streak !== s.kills) continue;
@@ -414,6 +438,57 @@ export class Match {
       dist: info.dist, medals, from: info.from || killer?.eye(),
     });
     this.mode.onKill(killer, victim);
+  }
+
+  // The dead leave their primary weapon behind.
+  drop(s) {
+    const w = s.weapons[0];
+    this.drops.push({
+      id: this.nextId++, x: s.pos.x, y: s.pos.y, z: s.pos.z, t: 0,
+      weapon: w.def.id, attach: w.def.attach, mag: w.mag, reserve: Math.min(w.reserve, w.def.mag * 2),
+    });
+  }
+
+  // The nearest dropped weapon within reach, or null.
+  dropNear(s) {
+    let best = null;
+    let bestD = 1.5;
+    for (const d of this.drops) {
+      const dist = Math.hypot(d.x - s.pos.x, d.z - s.pos.z);
+      if (dist < bestD && Math.abs(d.y - s.pos.y) < 1.2) {
+        best = d;
+        bestD = dist;
+      }
+    }
+    return best;
+  }
+
+  touchDrops(s, cmd) {
+    const drop = this.dropNear(s);
+    if (!drop) return;
+    const held = s.weapons.find((w) => w.def.id === drop.weapon);
+    if (held) {
+      // Same gun: walking over it takes the ammo.
+      const room = held.def.reserve - held.reserve;
+      const take = Math.min(room, drop.mag + drop.reserve);
+      if (take <= 0) return;
+      held.reserve += take;
+      this.drops.splice(this.drops.indexOf(drop), 1);
+      this.events.push({ type: 'ammo', soldier: s });
+      return;
+    }
+    // Bots only swap when their primary has run dry.
+    const dry = s.weapons[0].mag + s.weapons[0].reserve === 0;
+    if (s.isBot ? !dry : !(cmd.use && !s.prev.use)) return;
+    const old = s.weapons[0];
+    const def = fitWeapon(drop.weapon, drop.attach, s.perk);
+    s.weapons[0] = { def, mag: Math.min(drop.mag, def.mag), reserve: drop.reserve };
+    Object.assign(drop, { weapon: old.def.id, attach: old.def.attach, mag: old.mag, reserve: old.reserve, t: 0 });
+    s.current = 0;
+    s.reloading = 0;
+    s.adsT = 0;
+    s.swapping = def.swap;
+    this.events.push({ type: 'pickup', soldier: s, weapon: def.id });
   }
 
   award(soldier, points, label) {
@@ -549,6 +624,7 @@ export class Match {
       if (d > radius) continue;
       if (!this.world.lineOfSight(at, c) && !this.world.lineOfSight(at, s.eye())) continue;
       let amount = damage * (1 - Math.pow(d / radius, 1.6));
+      if (s.perk === 'flak') amount *= 0.5;
       if (s === owner) amount *= 0.6;
       this.damage(s, amount, owner, { weapon, from: at, dist: dist3(owner.pos, s.pos), at: c });
     }

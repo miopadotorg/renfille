@@ -1,7 +1,7 @@
 // Main menu, pause and end-of-match screens.
 import { MODES } from '../sim/modes.js';
 import { MAP_LIST, MAPS } from '../sim/maps/index.js';
-import { WEAPONS, PRIMARIES, TACTICALS } from '../sim/weapons.js';
+import { WEAPONS, PRIMARIES, TACTICALS, ATTACHMENTS, PERKS, fitWeapon } from '../sim/weapons.js';
 import { SKILLS } from '../sim/bot.js';
 import { store, save, levelInfo, DEFAULT_SETTINGS } from './storage.js';
 import { esc, scoreboardHtml } from './hud.js';
@@ -28,7 +28,7 @@ function thumbnail(id) {
 const CONTROLS = [
   ['W A S D', 'Move'], ['Mouse', 'Look'], ['Left click', 'Fire'], ['Right click', 'Aim down sights'],
   ['Shift', 'Sprint'], ['C or Ctrl', 'Crouch · slide while sprinting'], ['Space', 'Jump · climb ledges'],
-  ['R', 'Reload'], ['1 / 2 / wheel', 'Switch weapon'], ['V or F', 'Knife'], ['G', 'Frag (hold to cook)'],
+  ['R', 'Reload'], ['1 / 2 / wheel', 'Switch weapon'], ['E', 'Pick up a dropped weapon'], ['V or F', 'Knife'], ['G', 'Frag (hold to cook)'],
   ['Q', 'Smoke or flash'], ['3 / 4 / 5', 'Killstreak rewards'], ['T', 'Squad order: free, follow, hold'],
   ['Tab', 'Scoreboard'], ['Esc', 'Pause'],
 ];
@@ -46,6 +46,7 @@ const SETTINGS_FORM = [
   check('invertY', 'Invert vertical look'),
   check('toggleAds', 'Click to toggle aiming'),
   check('toggleCrouch', 'Press to toggle crouch'),
+  check('killcam', 'Killcam'),
   check('announcer', 'Voice announcer'),
   check('hrtf', '3D headphone audio'),
   check('showFps', 'Show frame rate'),
@@ -72,8 +73,14 @@ export class Menu {
     } else if (action === 'choose') {
       store.choice[key] = value;
       save();
-      this.renderMain();
       if (key === 'map') this.actions.previewMap();
+      if (['primary', 'tactical', 'perk'].includes(key)) this.refreshLoadout();
+      else this.renderMain();
+    } else if (action === 'attach') {
+      const id = store.choice.primary;
+      store.choice.attach = { ...store.choice.attach, [id]: { ...store.choice.attach[id], [key]: value } };
+      save();
+      this.refreshLoadout();
     } else if (action === 'reset-settings') {
       Object.assign(store.settings, DEFAULT_SETTINGS);
       save();
@@ -112,8 +119,15 @@ export class Menu {
     return `<div class="settings">${rows}<button class="ghost" data-do="reset-settings">Restore defaults</button></div>`;
   }
 
+  refreshLoadout() {
+    if (!$('pause').hidden) {
+      this.actions.loadoutChanged();
+      this.renderPause('loadout');
+    } else this.renderMain();
+  }
+
   refreshSettings() {
-    if (!$('pause').hidden) this.renderPause(true);
+    if (!$('pause').hidden) this.renderPause('settings');
     else this.renderMain();
   }
 
@@ -144,12 +158,27 @@ export class Menu {
     const c = store.choice;
     const bar = (label, v) => `<i><em>${label}</em><span style="width:${Math.round(Math.max(0.06, Math.min(1, v)) * 100)}%"></span></i>`;
     const guns = PRIMARIES.map((id) => {
-      const w = WEAPONS[id];
+      const w = fitWeapon(id, c.attach[id]);
       return `<button class="card gun ${c.primary === id ? 'on' : ''}" data-do="choose" data-key="primary" data-value="${id}"><b>${w.name}</b><small>${w.cls}</small>
-        ${bar('Damage', (w.damage * (w.pellets || 1)) / 130)}${bar('Fire rate', w.rpm / 900)}${bar('Range', w.far / 70)}${bar('Handling', (0.42 - w.adsTime) / 0.28)}</button>`;
+        ${bar('Damage', (w.damage * (w.pellets || 1)) / 130)}${bar('Fire rate', w.rpm / 900)}${bar('Range', w.far / 80)}${bar('Handling', (0.44 - w.adsTime) / 0.32)}</button>`;
     }).join('');
+    const fitted = fitWeapon(c.primary, c.attach[c.primary]);
+    const slots = Object.entries(ATTACHMENTS)
+      .filter(([slot]) => !(slot === 'optic' && c.primary === 'longbow'))
+      .map(([slot, group]) => {
+        const chips = Object.entries(group.options)
+          .map(([id, o]) => `<button data-do="attach" data-key="${slot}" data-value="${id}" class="${fitted.attach[slot] === id ? 'on' : ''}" title="${o.desc}">${o.name}</button>`)
+          .join('');
+        return `<div class="slot"><span>${group.name}</span><div class="chips">${chips}</div><small>${group.options[fitted.attach[slot]].desc}</small></div>`;
+      })
+      .join('');
     const tac = Object.values(TACTICALS).map((t) => [t.id, `${t.name} ×${t.count}`]);
+    const perks = Object.entries(PERKS)
+      .map(([id, p]) => `<button class="card ${c.perk === id ? 'on' : ''}" data-do="choose" data-key="perk" data-value="${id}"><b>${p.name}</b><small>${p.desc}</small></button>`)
+      .join('');
     return `<h3>Primary weapon</h3><div class="grid guns">${guns}</div>
+      <h3>Gunsmith · ${fitted.name}</h3>${slots}
+      <h3>Perk</h3><div class="grid guns">${perks}</div>
       <h3>Tactical grenade</h3>${this.chips('tactical', tac)}
       <p class="note">Every loadout also carries the Pike .45, two frags and a knife. Changes apply when you next spawn.</p>`;
   }
@@ -186,17 +215,20 @@ export class Menu {
     this.renderMain();
   }
 
-  renderPause(settings) {
+  renderPause(open) {
+    const scroll = $('pause').firstElementChild?.scrollTop || 0;
     $('pause').innerHTML = `<div class="panel small">
       <h2>Paused</h2>
       <button class="start" data-do="resume">Resume</button>
       <div class="pair"><button class="ghost" data-do="start">Restart match</button><button class="ghost" data-do="quit">Main menu</button></div>
-      <details ${settings ? 'open' : ''}><summary>Settings</summary>${this.settingsHtml()}</details>
+      <details ${open === 'loadout' ? 'open' : ''}><summary>Loadout</summary>${this.loadoutHtml()}</details>
+      <details ${open === 'settings' ? 'open' : ''}><summary>Settings</summary>${this.settingsHtml()}</details>
       <details><summary>Controls</summary>${this.controlsHtml()}</details></div>`;
+    $('pause').firstElementChild.scrollTop = scroll;
   }
 
   pause() {
-    this.renderPause(false);
+    this.renderPause();
     $('pause').hidden = false;
   }
 

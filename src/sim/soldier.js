@@ -1,7 +1,7 @@
 // A combatant: movement physics and weapon handling. Humans and bots drive it
 // with the same command object.
 import { clamp, dirFromAngles, damp } from '../core/math.js';
-import { WEAPONS, GRENADE, TACTICALS, MELEE } from './weapons.js';
+import { GRENADE, TACTICALS, MELEE, fitWeapon } from './weapons.js';
 
 export const RADIUS = 0.35;
 export const STAND_H = 1.8;
@@ -14,7 +14,7 @@ export const SPEED = { walk: 4.5, sprint: 6.7, crouch: 2.4, ads: 2.7, slide: 9.2
 export function emptyCmd() {
   return {
     mx: 0, mz: 0, yaw: 0, pitch: 0,
-    jump: false, crouch: false, sprint: false, ads: false,
+    jump: false, crouch: false, sprint: false, ads: false, use: false,
     fire: false, reload: false, melee: false,
     grenade: false, tactical: false, slot: -1,
   };
@@ -78,8 +78,12 @@ export class Soldier {
     this.alive = true;
     this.spawnedAt = time;
     this.protect = 1.8;
-    const make = (id) => ({ def: WEAPONS[id], mag: WEAPONS[id].mag, reserve: WEAPONS[id].reserve });
-    this.weapons = [make(this.loadout.primary), make('pike')];
+    this.perk = this.loadout.perk || null;
+    const make = (id, attach) => {
+      const def = fitWeapon(id, attach, this.perk);
+      return { def, mag: def.mag, reserve: def.reserve };
+    };
+    this.weapons = [make(this.loadout.primary, this.loadout.attach), make('pike')];
     this.current = 0;
     this.grenades = GRENADE.count;
     this.tacticals = TACTICALS[this.loadout.tactical].count;
@@ -225,6 +229,7 @@ export class Soldier {
       cmd.sprint && mz > 0.5 && !this.crouching && !cmd.ads && !cmd.fire && this.reloading <= 0 && this.throwing <= 0;
 
     let speed = this.crouching ? SPEED.crouch : this.sprinting ? SPEED.sprint : SPEED.walk;
+    if (this.sprinting && this.perk === 'lightfoot') speed *= 1.07;
     if (this.adsT > 0.3) speed = Math.min(speed, SPEED.ads);
     speed *= this.weapon.def.move;
     if (mz < 0) speed *= 0.85;

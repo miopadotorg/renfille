@@ -4,7 +4,7 @@ import { emptyCmd } from '../sim/soldier.js';
 
 const GAME_KEYS = new Set([
   'KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'ShiftLeft', 'ShiftRight', 'KeyC', 'ControlLeft', 'KeyR',
-  'KeyG', 'KeyQ', 'KeyV', 'KeyF', 'Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'KeyT', 'Tab',
+  'KeyG', 'KeyQ', 'KeyV', 'KeyF', 'KeyE', 'Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'KeyT', 'Tab',
   'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
 ]);
 
@@ -27,6 +27,7 @@ export class Input {
     this.padPrev = [];
     this.usingPad = false;
     this.onAction = () => {};
+    this.requireLock = true;
 
     window.addEventListener('keydown', (e) => {
       if (!this.active) return;
@@ -39,7 +40,8 @@ export class Input {
     });
     window.addEventListener('keyup', (e) => this.keys.delete(e.code));
     window.addEventListener('mousedown', (e) => {
-      if (!this.active) return;
+      // The first click only captures the mouse.
+      if (!this.active || (this.requireLock && !document.pointerLockElement)) return;
       e.preventDefault();
       this.usingPad = false;
       this.buttons.add(e.button);
@@ -134,6 +136,7 @@ export class Input {
     cmd.fire = this.mouse(0);
     cmd.ads = this.settings.toggleAds ? this.adsOn : this.mouse(2);
     cmd.reload = this.down('KeyR');
+    cmd.use = this.down('KeyE');
     cmd.melee = this.down('KeyV', 'KeyF');
     cmd.grenade = this.down('KeyG');
     cmd.tactical = this.down('KeyQ');
@@ -150,6 +153,7 @@ export class Input {
       }
       cmd.jump ||= !!p[0];
       cmd.reload ||= !!p[2];
+      cmd.use ||= !!p[2];
       cmd.tactical ||= !!p[4];
       cmd.grenade ||= !!p[5];
       cmd.ads ||= !!p[6];

@@ -1,7 +1,7 @@
 // Particles, tracers, decals, smoke, explosions, grenades, flags and snowfall.
 import * as THREE from 'three';
 import { softSprite, flashSprite, holeSprite } from './textures.js';
-import { grenadeModel } from './guns.js';
+import { grenadeModel, buildGun } from './guns.js';
 
 const MAX_PARTICLES = 900;
 const MAX_DECALS = 220;
@@ -44,6 +44,7 @@ export class Effects {
     this.grenades = new Map();
     this.markers = new Map();
     this.barrageRings = [];
+    this.drops = new Map();
 
     this.lights = [0, 1, 2].map(() => {
       const l = new THREE.PointLight('#ffb060', 0, 14, 1.8);
@@ -266,6 +267,37 @@ export class Effects {
       m.mat.color.set(color);
       m.wallMat.color.set(color);
       m.wallMat.opacity = 0.09 + (z.cap || 0) * 0.16 + Math.sin(time * 3) * 0.02;
+    }
+  }
+
+  // Weapons lying where their owners fell.
+  syncDrops(list, time) {
+    const alive = new Set();
+    for (const d of list) {
+      const key = d.id + d.weapon;
+      alive.add(key);
+      let m = this.drops.get(key);
+      if (!m) {
+        m = new THREE.Group();
+        const gun = buildGun(d.weapon, d.attach);
+        gun.rotation.z = Math.PI / 2;
+        gun.rotation.y = (d.id % 7) * 0.9;
+        gun.position.y = 0.06;
+        const ring = new THREE.Mesh(new THREE.RingGeometry(0.42, 0.48, 28), new THREE.MeshBasicMaterial({ color: '#ffd23f', transparent: true, depthWrite: false, side: THREE.DoubleSide }));
+        ring.rotation.x = -Math.PI / 2;
+        ring.position.y = 0.025;
+        m.add(gun, ring);
+        m.userData.ring = ring;
+        this.root.add(m);
+        this.drops.set(key, m);
+      }
+      m.position.set(d.x, d.y, d.z);
+      m.userData.ring.material.opacity = 0.3 + Math.sin(time * 4) * 0.15;
+    }
+    for (const [key, m] of this.drops) {
+      if (alive.has(key)) continue;
+      this.root.remove(m);
+      this.drops.delete(key);
     }
   }
 

@@ -27,6 +27,7 @@ export class Viewmodel {
     this.rig = new THREE.Group();
     this.scene.add(this.rig);
     this.guns = new Map();
+    this.gunKey = null;
     this.flash = new THREE.Sprite(new THREE.SpriteMaterial({ map: flashSprite(), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
     this.flash.visible = false;
     this.rig.add(this.flash);
@@ -43,7 +44,6 @@ export class Viewmodel {
     this.sprint = 0;
     this.land = 0;
     this.flashT = 0;
-    this.gunId = null;
   }
 
   setTheme(theme) {
@@ -89,15 +89,16 @@ export class Viewmodel {
     u.leftArm = left;
   }
 
-  gun(id) {
-    if (!this.guns.has(id)) {
-      const g = buildGun(id);
+  gun(id, attach = {}) {
+    const key = id + Object.values(attach).join();
+    if (!this.guns.has(key)) {
+      const g = buildGun(id, attach);
       this.makeArms(g);
       g.visible = false;
       this.rig.add(g);
-      this.guns.set(id, g);
+      this.guns.set(key, g);
     }
-    return this.guns.get(id);
+    return this.guns.get(key);
   }
 
   fired(def) {
@@ -113,11 +114,12 @@ export class Viewmodel {
     const def = s.weapon.def;
     const melee = s.meleeT > 0;
     const id = melee ? 'knife' : def.id;
-    if (this.gunId !== id) {
+    const attach = melee ? {} : def.attach;
+    const key = id + Object.values(attach || {}).join();
+    if (this.gunKey !== key) {
       if (this.current) this.current.visible = false;
-      this.gunId = id;
-      this.current = this.gun(id);
-      this.current.visible = true;
+      this.gunKey = key;
+      this.current = this.gun(id, attach);
     }
     const gun = this.current;
     const u = gun.userData;
@@ -140,7 +142,7 @@ export class Viewmodel {
 
     const pistol = def.slot === 'secondary';
     const hip = { x: pistol ? 0.13 : 0.17, y: pistol ? -0.17 : -0.2, z: pistol ? -0.46 : -0.44 };
-    const aim = { x: 0, y: -u.sight, z: u.sight > 0.12 ? -0.42 : -0.46 };
+    const aim = { x: 0, y: -u.sight, z: -0.44 };
     let x = lerp(hip.x, aim.x, ads) + bobX + this.sway.x * steady;
     let y = lerp(hip.y, aim.y, ads) + bobY + this.sway.y * steady + breathe - this.land * 0.05 * steady;
     let z = lerp(hip.z, aim.z, ads) + this.kick * 0.035 * (1 - ads * 0.55);
@@ -225,13 +227,14 @@ export class Viewmodel {
     gun.rotation.set(rx, ry, rz);
 
     // Hide the model behind a scope overlay.
-    this.scoped = def.sight === 'scope' && ads > 0.88 && !melee;
+    this.scoped = def.sight.startsWith('scope') && ads > 0.88 && !melee;
+    this.scopeZoom = def.sight;
     gun.visible = !this.scoped;
 
     this.flashT -= dt;
     const showFlash = this.flashT > 0 && !this.scoped && !melee;
-    this.flash.visible = showFlash;
-    this.flashLight.intensity = showFlash ? 2.2 : 0;
+    this.flash.visible = showFlash && !def.quiet;
+    this.flashLight.intensity = showFlash && !def.quiet ? 2.2 : 0;
     if (showFlash) {
       gun.updateMatrix();
       this.flash.position.set(0, id === 'mauler' ? 0.06 : 0.045, u.muzzle - 0.04).applyMatrix4(gun.matrix);

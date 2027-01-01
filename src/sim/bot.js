@@ -134,7 +134,10 @@ export class BotBrain {
       }
       const visible = !!part && m.aw >= 1;
       if (visible) {
-        if (!m.visible) m.since = match.time;
+        if (!m.visible) {
+          m.since = match.time;
+          if (match.time - m.seen > 5) match.events.push({ type: 'contact', soldier: s, enemy: e });
+        }
         m.part = part;
         m.pos = { ...e.pos };
         m.seen = m.known = match.time;
@@ -156,7 +159,7 @@ export class BotBrain {
 
     if (match.recon[s.team] > 0) {
       for (const e of match.soldiers) {
-        if (e.team === s.team || !e.alive) continue;
+        if (e.team === s.team || !e.alive || e.perk === 'ghost') continue;
         const m = this.mem(e);
         if (match.time - m.known > 1.5) this.alert(e, e.pos, 0.5, 0.3);
       }
