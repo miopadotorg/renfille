@@ -7,6 +7,7 @@ import { Mirrors } from './mirrors.js';
 import { material, textSprite, softSprite, wearMap } from './textures.js';
 import { makeRng } from '../core/math.js';
 import { mergeByMaterial } from './merge.js';
+import { propGeometry, boughs, frond } from './props.js';
 import { environmentFrom, lightCone } from './atmosphere.js';
 
 // A box with world-space UVs and darker vertices near the floor.
@@ -52,7 +53,7 @@ function boxGeometry(b, scale, fit) {
 function cylinderGeometry(b, scale) {
   const r = Math.min(b.x1 - b.x0, b.z1 - b.z0) / 2;
   const h = b.y1 - b.y0;
-  const g = new THREE.CylinderGeometry(r, r, h, 28, 1).toNonIndexed();
+  const g = new THREE.CylinderGeometry(r, r, h, 64, 1).toNonIndexed();
   const uv = g.attributes.uv;
   const around = Math.max(1, Math.round((Math.PI * 2 * r) / scale));
   for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * around, uv.getY(i) * Math.max(1, h / scale));
@@ -145,10 +146,12 @@ const DECOR = {
     mesh(new THREE.SphereGeometry(0.42, 16, 12), plain('#c9a441', { metalness: 0.8, roughness: 0.3 }), d.x, d.y + 0.35, d.z, root);
   },
   plant(d, root) {
-    for (let i = 0; i < 7; i++) {
-      const a = (i / 7) * Math.PI * 2;
-      mesh(new THREE.IcosahedronGeometry(0.2, 0), plain(i % 2 ? '#3f7a3a' : '#57924a', { flatShading: true }),
-        d.x + Math.cos(a) * 0.55 * (i % 3), d.y + 0.14, d.z + Math.sin(a) * 0.18, root);
+    for (let i = 0; i < 16; i++) {
+      const a = i * 2.4;
+      const leaf = mesh(new THREE.IcosahedronGeometry(0.16, 1), plain(i % 2 ? '#3f7a3a' : '#57924a', { flatShading: true }),
+        d.x + Math.cos(a) * 0.55 * (i % 3), d.y + 0.1 + (i % 4) * 0.05, d.z + Math.sin(a) * 0.18, root);
+      leaf.scale.set(1, 0.7, 1);
+      leaf.rotation.set(a, a * 1.7, 0);
     }
   },
   stall(d, root) {
@@ -161,7 +164,7 @@ const DECOR = {
     for (let i = -2; i <= 2; i++) mesh(box(0.3, 0.07, 1.72), plain('#eee0c0'), d.x + i * 0.6, 2.455, d.z, root, false).rotation.x = 0.14 * d.flip;
     const fruit = ['#d9542c', '#e9b62f', '#6aa339'];
     for (let i = 0; i < 12; i++) {
-      mesh(new THREE.SphereGeometry(0.09, 8, 6), plain(fruit[i % 3]), d.x - 1 + (i % 6) * 0.38, 1.08, d.z - 0.2 + Math.floor(i / 6) * 0.35, root, false);
+      mesh(new THREE.SphereGeometry(0.09, 20, 14), plain(fruit[i % 3]), d.x - 1 + (i % 6) * 0.38, 1.08, d.z - 0.2 + Math.floor(i / 6) * 0.35, root, false);
     }
   },
   awning(d, root) {
@@ -170,29 +173,34 @@ const DECOR = {
   },
   palm(d, root, anim) {
     let x = d.x;
-    for (let i = 0; i < 9; i++) {
-      const seg = mesh(cyl(0.2 - i * 0.008, 0.23 - i * 0.008, 0.72, 8), plain('#8a6a42'), x, 0.35 + i * 0.68, d.z, root);
-      seg.rotation.z = -0.05 * d.flip;
-      x += 0.035 * d.flip;
+    for (let i = 0; i < 18; i++) {
+      // Each ring of the trunk flares where an old leaf fell away.
+      const r = 0.2 - i * 0.004;
+      const seg = mesh(cyl(r * 1.16, r * 0.94, 0.36, 18), plain(i % 2 ? '#8a6a42' : '#7c5d39'), x, 0.17 + i * 0.34, d.z, root);
+      seg.rotation.set(0, i * 0.7, -0.05 * d.flip);
+      x += 0.0175 * d.flip;
     }
     const crown = new THREE.Group();
     crown.position.set(x, 6.3, d.z);
     root.add(crown);
-    for (let i = 0; i < 8; i++) {
-      const leaf = new THREE.Group();
-      leaf.rotation.y = (i / 8) * Math.PI * 2;
-      const blade = mesh(new THREE.ConeGeometry(0.34, 2.8, 4), plain('#3e7b39', { flatShading: true }), 1.3, -0.25, 0, leaf);
-      blade.rotation.z = -Math.PI / 2 - 0.32;
-      blade.scale.z = 0.18;
-      crown.add(leaf);
+    const green = plain('#3e7b39', { vertexColors: true });
+    for (let i = 0; i < 11; i++) {
+      const leaf = mesh(frond(), green, 0, (i % 3) * 0.09 - 0.1, 0, crown);
+      leaf.rotation.set(0, (i / 11) * Math.PI * 2, (i % 3) * 0.16 - 0.08, 'YZX');
+      leaf.scale.setScalar(0.85 + (i % 2) * 0.12);
     }
+    for (let i = 0; i < 5; i++) mesh(new THREE.SphereGeometry(0.15, 16, 12), plain('#6b4a24'), Math.cos(i * 1.26) * 0.22, -0.18, Math.sin(i * 1.26) * 0.22, crown);
     anim.push((t) => (crown.rotation.z = Math.sin(t * 0.8 + d.x) * 0.025));
   },
   pine(d, root) {
-    mesh(cyl(0.18, 0.24, 1.2, 8), plain('#4d382a'), d.x, 0.6, d.z, root);
-    for (let i = 0; i < 4; i++) {
-      mesh(new THREE.ConeGeometry(1.5 - i * 0.3, 1.5, 9), plain('#2f4f3e', { flatShading: true }), d.x, 1.6 + i * 0.85, d.z, root);
-      mesh(new THREE.ConeGeometry(0.85 - i * 0.16, 0.5, 9), plain('#e8f0f6', { flatShading: true }), d.x, 2.16 + i * 0.85, d.z, root, false);
+    mesh(cyl(0.1, 0.24, 2.6, 16), plain('#4d382a'), d.x, 1.3, d.z, root);
+    const needles = plain('#2f4f3e', { vertexColors: true, roughness: 0.9 });
+    const snow = plain('#e8f0f6', { vertexColors: true, roughness: 0.7 });
+    for (let i = 0; i < 7; i++) {
+      const r = 1.55 - i * 0.19;
+      const y = 1.15 + i * 0.52;
+      mesh(boughs(r, 1.05 - i * 0.04, i), needles, d.x, y, d.z, root);
+      mesh(boughs(r * 0.62, 0.62 - i * 0.025, i), snow, d.x, y + 0.5 - i * 0.012, d.z, root, false);
     }
   },
   antenna(d, root, anim) {
@@ -369,9 +377,9 @@ export function buildLevel(map, renderer, photo = null) {
       continue;
     }
     const info = material(b.mat);
-    const geo = b.shape === 'cylinder'
+    const geo = propGeometry(b, info) || (b.shape === 'cylinder'
       ? cylinderGeometry(b, info.scale)
-      : boxGeometry(b, info.scale, info.fit).toNonIndexed();
+      : boxGeometry(b, info.scale, info.fit).toNonIndexed());
     if (!groups.has(b.mat)) groups.set(b.mat, []);
     groups.get(b.mat).push(geo);
   }
