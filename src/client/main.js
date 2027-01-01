@@ -59,7 +59,7 @@ class Game {
     this.fpsT = 0;
     this.clock = 0;
     this.autoLevel = clamp(store.autoLevel ?? 3, 0, 3);
-    this.tune = { t: 0, frames: 0 };
+    this.tune = { t: 0, frames: 0, wait: 3 };
     this.damageFx = 0;
     this.motion = { x: 0, y: 0, yaw: 0, pitch: 0 };
 
@@ -203,16 +203,22 @@ class Game {
 
   autoTune(dt) {
     if (store.settings.quality !== 'auto' || this.state !== 'playing' || document.hidden || this.autoLevel <= 0) return;
+    // Loading stutters say nothing about how fast the machine draws.
+    if (this.tune.wait > 0) {
+      this.tune.wait -= dt;
+      return;
+    }
     this.tune.t += dt;
     this.tune.frames++;
     if (this.tune.t < 4) return;
     const fps = this.tune.frames / this.tune.t;
-    this.tune = { t: 0, frames: 0 };
+    this.tune = { t: 0, frames: 0, wait: 0 };
     if (fps < 48) {
       this.autoLevel--;
       store.autoLevel = this.autoLevel;
       save();
       this.applySettings('quality');
+      this.tune.wait = 2;
     }
   }
 
@@ -230,6 +236,14 @@ class Game {
   // Settings give a horizontal field of view; three.js wants vertical.
   baseFov() {
     return (2 * Math.atan(Math.tan((store.settings.fov * Math.PI) / 360) * (9 / 16)) * 180) / Math.PI;
+  }
+
+  // Builds the shader programs now instead of on the first frame that needs them.
+  precompile() {
+    this.renderer.setRenderTarget(this.post?.world ?? null);
+    this.renderer.compile(this.scene, this.camera);
+    this.renderer.compile(this.viewmodel.scene, this.viewmodel.camera);
+    this.renderer.setRenderTarget(null);
   }
 
   load(match) {
@@ -277,6 +291,7 @@ class Game {
     this.self = match.player ? new SoldierModel(match.player.team) : null;
     if (this.self) this.scene.add(this.self.root);
     this.selfKey = null;
+    this.precompile();
     this.acc = 0;
     this.shake = 0;
   }
@@ -317,6 +332,7 @@ class Game {
     });
     match.order = 'auto';
     this.load(match);
+    this.tune = { t: 0, frames: 0, wait: 3 };
     this.me = match.player;
     this.input.yaw = this.me.yaw;
     this.input.pitch = 0;
