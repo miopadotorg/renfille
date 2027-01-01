@@ -81,7 +81,7 @@ class Game {
       if (!document.pointerLockElement && this.state === 'playing' && !this.noLock) this.pause();
     });
     window.addEventListener('keydown', (e) => {
-      if (this.replay && (e.code === 'Space' || e.code === 'Enter')) this.endReplay();
+      if (e.code === 'Space' || e.code === 'Enter') this.skipReplay();
       if (e.code === 'Escape') {
         if (this.state === 'playing') this.pause();
         else if (this.state === 'paused' && performance.now() - this.pausedAt > 400) this.resume();
@@ -90,9 +90,9 @@ class Game {
     document.addEventListener('visibilitychange', () => {
       if (document.hidden && this.state === 'playing') this.pause();
     });
-    window.addEventListener('pointerup', () => {
+    window.addEventListener('pointerdown', () => {
       // Tapping during a killcam skips it.
-      if (this.replay && this.input.usingTouch) this.endReplay();
+      if (this.input.usingTouch) this.skipReplay();
     });
     window.addEventListener('beforeunload', (e) => {
       if (this.state === 'playing' && !this.noLock) e.preventDefault();
@@ -340,7 +340,7 @@ class Game {
     const me = this.me;
     if (a === 'pause') return this.pause();
     if (a === 'click') {
-      if (this.replay) this.endReplay();
+      if (this.replay) this.skipReplay();
       else if (!me.alive && !m.mode.respawn) this.nextSpectate();
     } else if (a === 'order') {
       m.order = m.order === 'auto' ? 'follow' : m.order === 'follow' ? 'hold' : 'auto';
@@ -361,7 +361,7 @@ class Game {
 
   // World position of a shooter's muzzle for flashes and tracers.
   muzzleOf(soldier) {
-    if (soldier === this.viewer && this.viewer === this.me) {
+    if (soldier === this.viewer && (this.viewer === this.me || this.replay)) {
       const v = this.viewmodel.muzzle(new THREE.Vector3());
       // Match the apparent on-screen position despite the differing FOVs.
       const k = Math.tan((this.camera.fov * Math.PI) / 360) / Math.tan((this.viewmodel.camera.fov * Math.PI) / 360);
@@ -410,7 +410,12 @@ class Game {
     document.getElementById('hud').classList.remove('replay');
     document.getElementById('killcam').hidden = true;
     if (this.me && !this.me.alive && this.deathInfo) this.hud.death(this.deathInfo);
-    if (this.match.over) this.showEnd();
+    if (this.match.over) this.endAt = this.clock;
+  }
+
+  // Ignores input that was already in flight when the killcam began.
+  skipReplay() {
+    if (this.replay && this.replay.age > 0.5) this.endReplay();
   }
 
   playShots(shots) {
@@ -779,7 +784,7 @@ class Game {
       m.step(STEP);
     }
     const events = m.takeEvents();
-    if (me && !m.over) this.recorder.push(m, events);
+    if (me && (!m.over || events.some((e) => e.type === 'matchEnd'))) this.recorder.push(m, events);
     this.handle(events);
   }
 
@@ -936,6 +941,7 @@ class Game {
     }
     let replayShots = null;
     if (this.replay && running) {
+      this.replay.age = (this.replay.age || 0) + fdt;
       replayShots = this.replay.update(fdt);
       // Hold the last frame briefly before cutting away.
       if (this.replay.done) {

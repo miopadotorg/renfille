@@ -62,3 +62,18 @@ test('squad radio only speaks for living teammates and does not spam', () => {
   for (const c of calls) assert.ok(allies.includes(c.name), c.name);
   for (let i = 1; i < calls.length; i++) assert.ok(calls[i].t - calls[i - 1].t >= 1.7);
 });
+
+test('the step that ends a match can still be replayed', () => {
+  const match = new Match({ mapId: 'foundry', modeId: 'tdm', difficulty: 'elite', seed: 13, limit: 3 });
+  const recorder = new Recorder();
+  let kill = null;
+  while (!match.over && match.time < 200) {
+    match.step(1 / 60);
+    const events = match.takeEvents();
+    if (!match.over || events.some((e) => e.type === 'matchEnd')) recorder.push(match, events);
+    kill = events.find((e) => e.type === 'kill') || kill;
+  }
+  assert.ok(match.over);
+  const last = recorder.frames.at(-1);
+  assert.equal(last.s[kill.victim.id].alive, false);
+});
