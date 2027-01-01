@@ -163,8 +163,8 @@ export class Effects {
   }
 
   explosion(at, radius) {
-    this.light(at, '#ff9a40', 90, 0.35);
-    this.sprite(this.flashTex, { x: at.x, y: at.y + 0.5, z: at.z }, { size: radius * 0.5, grow: radius * 4, life: 0.12, additive: true });
+    this.light(at, '#ff9a40', 60, 0.35);
+    this.sprite(this.flashTex, { x: at.x, y: at.y + 0.5, z: at.z }, { size: radius * 0.4, grow: radius * 2.8, life: 0.12, additive: true });
     for (let i = 0; i < 9; i++) {
       this.sprite(this.glowTex, { x: at.x + rand(-1, 1), y: at.y + rand(0, 1.2), z: at.z + rand(-1, 1) }, {
         size: rand(0.6, 1.6), grow: rand(2, 5), life: rand(0.18, 0.42), additive: true, color: i % 2 ? '#ffb347' : '#ff6a2a',
