@@ -287,21 +287,23 @@ class Game {
     if (this.deploying) return;
     this.deploying = true;
     this.audio.unlock();
-    const c = store.choice;
+    // Changes made in the menu while this loads apply to the next match.
+    const c = { ...store.choice, attach: structuredClone(store.choice.attach) };
     const { map } = loadLevel(c.map, c.mapSeed);
     try {
       await this.download(map, `Loading ${map.name}`);
     } finally {
       this.deploying = false;
     }
-    this.start();
+    this.start(c);
   }
 
   // Swaps the menu backdrop to photographed surfaces once they have arrived.
   async dressBackdrop() {
     if (this.state !== 'menu' || !this.assets.available) return;
     const match = this.match;
-    await this.download(match.map, 'Loading');
+    // Quietly: the loading bar is for when the player is waiting.
+    await this.assets.load(match.map, this.textureTier());
     if (this.state !== 'menu' || this.match !== match || !this.assets.ready(match.map, this.textureTier())) return;
     this.load(match);
   }

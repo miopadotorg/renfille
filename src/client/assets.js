@@ -13,6 +13,8 @@ export class AssetStore {
     this.manifest = null;
     this.loaded = new Map(); // file -> texture or sky
     this.pending = new Map(); // file -> promise
+    this.received = new Map(); // file -> bytes so far, while in flight
+    this.listeners = new Set();
     this.plain = new Map(); // material name -> the painted original
   }
 
@@ -42,31 +44,46 @@ export class AssetStore {
     return files.length > 0 && files.every((f) => this.loaded.has(f));
   }
 
-  // Downloads whatever the map still lacks. onProgress gets (done, total) bytes.
+  // Downloads whatever the map still lacks. onProgress gets (done, total) bytes,
+  // counting files another caller is already fetching.
   // A file that fails is skipped; that surface keeps its painted texture.
   async load(map, tier, onProgress) {
     const files = this.files(map, tier);
     const missing = files.filter((f) => !this.loaded.has(f));
     const total = missing.reduce((a, f) => a + this.manifest[f], 0);
-    let done = 0;
-    const count = (n) => {
-      done += n;
+    const report = () => {
+      const done = missing.reduce((a, f) => a + (this.loaded.has(f) ? this.manifest[f] : this.received.get(f) || 0), 0);
       onProgress?.(Math.min(done, total), total);
     };
-    count(0);
+    if (onProgress) this.listeners.add(report);
+    report();
     const queue = [...missing];
     const worker = async () => {
-      for (let file = queue.shift(); file; file = queue.shift()) await this.fetch(file, count);
+      for (let file = queue.shift(); file; file = queue.shift()) {
+        if (!this.loaded.has(file)) await this.fetch(file);
+      }
     };
-    await Promise.all([worker(), worker(), worker(), worker(), worker()]);
+    try {
+      await Promise.all([worker(), worker(), worker(), worker(), worker()]);
+      report();
+    } finally {
+      this.listeners.delete(report);
+    }
   }
 
-  fetch(file, count) {
+  fetch(file) {
     if (!this.pending.has(file)) {
+      const count = (n) => {
+        this.received.set(file, (this.received.get(file) || 0) + n);
+        for (const report of this.listeners) report();
+      };
       const task = this.download(file, count)
         .then((value) => this.loaded.set(file, value))
         .catch((err) => console.warn(`asset ${file} not loaded`, err))
-        .finally(() => this.pending.delete(file));
+        .finally(() => {
+          this.pending.delete(file);
+          this.received.delete(file);
+        });
       this.pending.set(file, task);
     }
     return this.pending.get(file);
