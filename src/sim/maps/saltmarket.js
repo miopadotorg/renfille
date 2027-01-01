@@ -19,6 +19,7 @@ export function saltmarket() {
       ground: 'cobble',
       dust: '#e0caa0',
       horizon: 'town',
+      particles: 'dust',
     },
   });
 

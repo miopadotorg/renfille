@@ -263,6 +263,14 @@ export class BotBrain {
     const dz = node.z - s.pos.z;
     const d = Math.hypot(dx, dz) || 1;
     this.wish = { x: dx / d, z: dz / d };
+    // Standing on a lip above the next waypoint: carry on over the edge.
+    const prev = this.path[this.pathIdx - 1];
+    if (d < 0.6 && s.pos.y - node.y > 0.7 && prev) {
+      const ex = node.x - prev.x;
+      const ez = node.z - prev.z;
+      const e = Math.hypot(ex, ez);
+      if (e > 0.01) this.wish = { x: ex / e, z: ez / e };
+    }
 
     this.stuckT += dt;
     if (this.stuckT > 0.6) {

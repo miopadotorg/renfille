@@ -21,13 +21,16 @@ const RESPAWN = 3.8;
 const DROP_LIFE = 20;
 
 const levelCache = new Map();
-function loadLevel(mapId) {
-  if (!levelCache.has(mapId)) {
-    const map = (MAPS[mapId] || MAPS.foundry)();
+function loadLevel(mapId, mapSeed) {
+  const key = mapId === 'random' ? `${mapId}:${mapSeed}` : mapId;
+  if (!levelCache.has(key)) {
+    const map = (MAPS[mapId] || MAPS.foundry)(mapSeed);
     const world = new World(map.boxes, map.halfW, map.halfD);
-    levelCache.set(mapId, { map, world, nav: new NavGrid(world) });
+    // Only a few generated arenas are worth keeping around.
+    if (levelCache.size > 8) levelCache.delete(levelCache.keys().next().value);
+    levelCache.set(key, { map, world, nav: new NavGrid(world) });
   }
-  return levelCache.get(mapId);
+  return levelCache.get(key);
 }
 
 // Distance along a ray to a sphere, or Infinity.
@@ -77,11 +80,11 @@ export function hitSoldier(s, o, d) {
 export class Match {
   constructor(opts = {}) {
     this.opts = {
-      mapId: 'foundry', modeId: 'tdm', difficulty: 'regular', allyDifficulty: null,
+      mapId: 'foundry', mapSeed: 1, modeId: 'tdm', difficulty: 'regular', allyDifficulty: null,
       loadout: { primary: 'harrier', tactical: 'flash' }, human: true, seed: 1, limit: 0,
       ...opts,
     };
-    const level = loadLevel(this.opts.mapId);
+    const level = loadLevel(this.opts.mapId, this.opts.mapSeed);
     this.map = level.map;
     this.world = level.world;
     this.nav = level.nav;

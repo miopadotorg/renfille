@@ -9,7 +9,7 @@ const maps = mapArg === 'all' ? Object.keys(MAPS) : [mapArg];
 const modes = modeArg === 'all' ? MODES.map((m) => m.id) : [modeArg];
 
 export function run(mapId, modeId, difficulty, seed, maxTime = 900, extra = {}) {
-  const match = new Match({ mapId, modeId, difficulty, seed, human: false, ...extra });
+  const match = new Match({ mapId, modeId, difficulty, seed, human: false, mapSeed: seed, ...extra });
   const stats = {
     kills: 0, shots: 0, hits: 0, grenades: 0, captures: 0, weapons: {}, stuck: 0,
     travelled: [0, 0, 0, 0, 0, 0], teamKills: [0, 0], spawnDeaths: 0,

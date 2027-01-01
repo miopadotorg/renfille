@@ -217,12 +217,9 @@ export class Soldier {
     }
     if (this.sliding > 0) this.sliding -= dt;
 
-    const wantCrouch = cmd.crouch || this.sliding > 0;
-    if (wantCrouch) {
-      this.crouching = true;
-    } else if (this.crouching && !this.blocked(world, this.pos.x, this.pos.y + 0.001, this.pos.z, STAND_H)) {
-      this.crouching = false;
-    }
+    // Duck whenever there is no room to stand, or a low ceiling pins you.
+    const cramped = this.blocked(world, this.pos.x, this.pos.y + 0.001, this.pos.z, STAND_H);
+    this.crouching = cmd.crouch || this.sliding > 0 || cramped;
     this.height = this.crouching ? CROUCH_H : STAND_H;
 
     this.sprinting =

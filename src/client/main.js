@@ -21,6 +21,7 @@ import { TouchControls, isTouchDevice } from './touch.js';
 import { weaponName } from './hud.js';
 
 const STEP = 1 / 60;
+const count = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const METAL = new Set(['metal', 'metalwall', 'rust', 'hazard', 'containerRed', 'containerBlue', 'containerGreen', 'containerOrange', 'tank']);
 
 const canvas = document.getElementById('game');
@@ -737,7 +738,7 @@ class Game {
     this.hud.banner(outcome === 'win' ? 'Victory' : outcome === 'loss' ? 'Defeat' : 'Draw', '', outcome === 'loss' ? 'foe' : 'ally', 3);
     const result = {
       outcome, gained, before, after: career.xp,
-      lines: [`${me.kills} kills`, `${me.deaths} deaths`, `${this.stats.headshots} headshots`, `×${skill} difficulty bonus`],
+      lines: [count(me.kills, 'kill'), count(me.deaths, 'death'), count(this.stats.headshots, 'headshot'), `×${skill} difficulty bonus`],
     };
     this.result = result;
     this.pending = null;

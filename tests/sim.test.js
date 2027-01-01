@@ -1,3 +1,4 @@
+import { generateMap } from '../src/sim/maps/generate.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Match } from '../src/sim/match.js';
@@ -221,4 +222,41 @@ test('attachments and perks change weapon stats without breaking them', () => {
   assert.ok(fitWeapon('harrier', { mag: 'extended' }).mag === 45);
   assert.ok(fitWeapon('longbow', { optic: 'x4' }).sight === 'scope');
   assert.equal(Object.keys(PERKS).length, 6);
+});
+
+test('generated arenas are playable, mirrored and repeatable', () => {
+  for (let seed = 1; seed <= 40; seed++) {
+    const map = generateMap(seed);
+    assert.equal(map.attempts, 1, `seed ${seed} needed a reroll`);
+    assert.equal(map.zones.length, 3);
+    assert.equal(map.hills.length, 5);
+    assert.ok(map.hotspots.length >= 24, `seed ${seed} has few hotspots`);
+    assert.equal(map.spawns[0].length, map.spawns[1].length);
+    // Every box has a twin on the other side of the centre.
+    const key = (b, s) => [b.x0 * s, b.x1 * s, b.z0 * s, b.z1 * s].sort((a, c) => a - c).map((v) => v.toFixed(2)).join() + b.y1.toFixed(2);
+    const all = new Set(map.boxes.map((b) => key(b, 1)));
+    for (const b of map.boxes) assert.ok(all.has(key(b, -1)), `seed ${seed}: unmatched box`);
+  }
+  assert.deepEqual(generateMap(7).boxes, generateMap(7).boxes);
+  assert.notDeepEqual(generateMap(7).boxes, generateMap(8).boxes);
+  assert.equal(generateMap(3, 'night').themeId, 'night');
+});
+
+test('bots play generated arenas to a finish', () => {
+  for (const [seed, mode] of [[2, 'tdm'], [9, 'dom'], [21, 'hill'], [33, 'elim']]) {
+    const r = run('random', mode, 'regular', seed, 900, { mapSeed: seed });
+    assert.ok(r.over, `${mode} on seed ${seed} did not finish`);
+    assert.ok(r.kills > 5);
+    assert.ok(r.stuck < 4);
+  }
+});
+
+test('standing on a box under a low roof ducks instead of trapping you', () => {
+  const match = new Match({ mapId: 'whiteout', modeId: 'tdm', human: true, seed: 1, limit: 99 });
+  const me = match.player;
+  for (const s of match.soldiers) if (s !== me) s.alive = false;
+  match.freeze = 0;
+  me.pos = { x: 12.73, y: 0.901, z: -8.9 };
+  for (let i = 0; i < 90; i++) match.step(1 / 60, { ...emptyCmd(), mz: 1, yaw: Math.PI / 2 });
+  assert.ok(Math.abs(me.pos.x - 12.73) > 0.5, `still pinned at ${me.pos.x}`);
 });
