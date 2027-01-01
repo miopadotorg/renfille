@@ -1,9 +1,9 @@
 // Settings and career progress, kept in localStorage.
-const KEY = 'renfille.v1';
+const KEY = 'renfille.v2';
 
 export const DEFAULT_SETTINGS = {
   sensitivity: 1, adsSensitivity: 0.8, fov: 92, invertY: false, volume: 0.8, sfx: 1, music: 0.6,
-  announcer: true, hrtf: true, quality: 'high', showFps: false, killcam: true, autoFire: true, toggleAds: false, toggleCrouch: false,
+  announcer: true, hrtf: true, quality: 'auto', motionBlur: true, showFps: false, killcam: true, autoFire: true, toggleAds: false, toggleCrouch: false,
 };
 
 export const DEFAULT_CHOICE = {
@@ -23,9 +23,10 @@ function read() {
 const saved = read();
 export const store = {
   settings: { ...DEFAULT_SETTINGS, ...saved.settings },
-  choice: { ...DEFAULT_CHOICE, ...saved.choice },
+  choice: { ...DEFAULT_CHOICE, mapSeed: 1 + Math.floor(Math.random() * 99999), ...saved.choice },
   career: { ...EMPTY_CAREER, ...saved.career },
   touchTuned: !!saved.touchTuned,
+  autoLevel: saved.autoLevel,
 };
 
 export function save() {

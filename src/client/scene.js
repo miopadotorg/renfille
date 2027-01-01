@@ -5,6 +5,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { material, textSprite, softSprite } from './textures.js';
 import { makeRng } from '../core/math.js';
 import { mergeByMaterial } from './merge.js';
+import { environmentFrom, lightCone, Weather } from './atmosphere.js';
 
 // A box with world-space UVs and darker vertices near the floor.
 function boxGeometry(b, scale, fit) {
@@ -85,6 +86,23 @@ const box = (w, h, d) => new THREE.BoxGeometry(w, h, d);
 const cyl = (r1, r2, h, n = 10) => new THREE.CylinderGeometry(r1, r2, h, n);
 
 const DECOR = {
+  neon(d, root, anim) {
+    const size = Math.min(68, Math.floor(760 / d.text.length));
+    const tex = textSprite(d.text, { color: d.color, w: 512, h: 128, font: `bold ${size}px system-ui, sans-serif` });
+    const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, side: THREE.DoubleSide, color: new THREE.Color(2.6, 2.6, 2.6) });
+    const m = mesh(new THREE.PlaneGeometry(d.w, d.w / 4), mat, d.x, d.y, d.z, root, false);
+    if (d.axis === 'z') m.rotation.y = d.x < 0 ? Math.PI / 2 : -Math.PI / 2;
+    else m.rotation.y = d.z < 0 ? 0 : Math.PI;
+    m.userData.keep = true;
+    anim.push((t) => (m.visible = Math.sin(t * 13 + d.x) + Math.sin(t * 7.3 + d.z) > -1.75));
+  },
+  streetlamp(d, root) {
+    const metal = plain('#2b313c', { metalness: 0.6, roughness: 0.45 });
+    mesh(box(0.12, 4.4, 0.12), metal, d.x, 2.2, d.z, root);
+    mesh(box(1, 0.1, 0.1), metal, d.x - Math.sign(d.x) * 0.45, 4.4, d.z, root);
+    mesh(box(0.42, 0.1, 0.26), new THREE.MeshStandardMaterial({ color: '#222', emissive: d.color, emissiveIntensity: 5 }), d.x - Math.sign(d.x) * 0.95, 4.32, d.z, root, false);
+    root.add(lightCone(d.x - Math.sign(d.x) * 0.95, 4.3, d.z, d.color, 2.4, 0.22));
+  },
   chimney(d, root) {
     mesh(cyl(0.55, 0.8, d.h, 14), material('rust').mat.clone(), d.x, d.y + d.h / 2, d.z, root).material.vertexColors = false;
     mesh(cyl(0.7, 0.7, 0.35, 14), plain('#2b2220'), d.x, d.y + d.h, d.z, root);
@@ -227,10 +245,11 @@ function skyDome(theme) {
         sunDir: { value: sun },
         sunColor: { value: new THREE.Color(theme.sun.color) },
         time: { value: 0 },
+        stars: { value: theme.night ? 1 : 0 },
       },
       vertexShader: `varying vec3 vDir;
         void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
-      fragmentShader: `uniform vec3 top, mid, low, sunDir, sunColor; uniform float time; varying vec3 vDir;
+      fragmentShader: `uniform vec3 top, mid, low, sunDir, sunColor; uniform float time, stars; varying vec3 vDir;
         float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7))) * 43758.5453); }
         float noise(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f);
           return mix(mix(hash(i),hash(i+vec2(1,0)),f.x), mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x), f.y); }
@@ -241,7 +260,12 @@ function skyDome(theme) {
           vec2 uv = vDir.xz / (vDir.y + 0.25) * 2.2 + vec2(time * 0.006, 0.0);
           float n = noise(uv) * 0.55 + noise(uv * 2.7) * 0.3 + noise(uv * 7.0) * 0.15;
           float cloud = smoothstep(0.52, 0.85, n) * smoothstep(0.02, 0.2, h);
-          c = mix(c, mix(low, vec3(1.0), 0.35), cloud * 0.65);
+          c = mix(c, mix(low, vec3(1.0), 0.35), cloud * mix(0.65, 0.22, stars));
+          if (stars > 0.0) {
+            vec2 cell = floor(vDir.xz / (abs(vDir.y) + 0.35) * 190.0);
+            float star = step(0.9965, hash(cell)) * smoothstep(0.08, 0.35, h) * (1.0 - cloud);
+            c += vec3(star * (0.5 + 0.5 * sin(time * 2.0 + hash(cell.yx) * 40.0)) * 0.9);
+          }
           float s = max(dot(normalize(vDir), sunDir), 0.0);
           c += sunColor * (pow(s, 900.0) * 3.0 + pow(s, 18.0) * 0.22);
           gl_FragColor = vec4(c, 1.0);
@@ -250,6 +274,30 @@ function skyDome(theme) {
         }`,
     }),
   );
+}
+
+// Lit and unlit windows for distant towers.
+function windowTexture() {
+  const c = document.createElement('canvas');
+  c.width = 64;
+  c.height = 128;
+  const g = c.getContext('2d');
+  g.fillStyle = '#000';
+  g.fillRect(0, 0, 64, 128);
+  const rng = makeRng(77);
+  const colors = ['#ffd9a0', '#bfe4ff', '#ff9ad8', '#fff3d0'];
+  for (let y = 4; y < 128; y += 10) {
+    for (let x = 4; x < 64; x += 10) {
+      if (!rng.chance(0.34)) continue;
+      g.globalAlpha = rng.range(0.35, 0.95);
+      g.fillStyle = colors[rng.int(colors.length)];
+      g.fillRect(x, y, 5, 5);
+    }
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  return t;
 }
 
 // Silhouettes beyond the walls.
@@ -278,6 +326,22 @@ function backdrop(map, root) {
         add(cyl(1.15, 1.15, 0.8, 10), '#ff7a4a', x * 0.96, h + 12, z * 0.96).material.emissive.set('#601500');
       }
     });
+  } else if (kind === 'city') {
+    const windows = windowTexture();
+    ring(38, 58, (x, z, i) => {
+      const h = rng.range(10, 38);
+      const w = rng.range(6, 12);
+      const tower = add(box(w, h, w), '#0d1022', x, h / 2, z);
+      const map = windows.clone();
+      map.repeat.set(Math.max(1, Math.round(w / 4)), Math.max(2, Math.round(h / 6)));
+      map.offset.set(rng(), rng());
+      tower.material.emissiveMap = map;
+      tower.material.emissive.set('#ffffff');
+      if (i % 5 === 0) {
+        const beacon = add(box(0.5, 2.5, 0.5), '#200', x, h + 1.25, z);
+        beacon.material.emissive.set('#ff2a2a');
+      }
+    });
   } else if (kind === 'town') {
     ring(44, 44, (x, z, i) => {
       const h = rng.range(5, 12);
@@ -300,7 +364,7 @@ function backdrop(map, root) {
   }
 }
 
-export function buildLevel(map) {
+export function buildLevel(map, renderer) {
   const root = new THREE.Group();
   const anim = [];
   const theme = map.theme;
@@ -324,15 +388,21 @@ export function buildLevel(map) {
     list.forEach((g) => g.dispose());
   }
 
-  // Ground.
+  // Ground. Rain leaves it slick enough to mirror the sky and the neon.
   const ground = material(theme.ground);
+  let groundMat = ground.mat;
+  if (theme.rain) {
+    groundMat = ground.mat.clone();
+    groundMat.roughness = 0.3;
+    groundMat.metalness = 0.25;
+  }
   const gw = 260;
   const geo = new THREE.PlaneGeometry(gw, gw, 1, 1);
   geo.rotateX(-Math.PI / 2);
   const uv = geo.attributes.uv;
   for (let i = 0; i < uv.count; i++) uv.setXY(i, (uv.getX(i) * gw) / ground.scale, (uv.getY(i) * gw) / ground.scale);
   geo.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(uv.count * 3).fill(1), 3));
-  const floor = new THREE.Mesh(geo, ground.mat);
+  const floor = new THREE.Mesh(geo, groundMat);
   floor.receiveShadow = true;
   root.add(floor);
 
@@ -359,7 +429,9 @@ export function buildLevel(map) {
   root.add(sky);
   anim.push((t) => (sky.material.uniforms.time.value = t));
 
-  const hemi = new THREE.HemisphereLight(theme.ambient.sky, theme.ambient.ground, theme.ambient.intensity);
+  // The environment map carries part of the ambient light.
+  const env = environmentFrom(renderer, theme, sky);
+  const hemi = new THREE.HemisphereLight(theme.ambient.sky, theme.ambient.ground, theme.ambient.intensity * 0.68);
   root.add(hemi);
   const sun = new THREE.DirectionalLight(theme.sun.color, theme.sun.intensity);
   sun.position.set(...theme.sun.dir).normalize().multiplyScalar(70);
@@ -375,16 +447,25 @@ export function buildLevel(map) {
     const light = new THREE.PointLight(l.color, l.intensity, l.range, 1.6);
     light.position.set(l.x, l.y, l.z);
     root.add(light);
+    // Indoor lamps throw a visible cone.
+    if (l.y < 2.7) root.add(lightCone(l.x, l.y + 0.2, l.z, l.color, 1.5, 0.12));
   }
+
+  const weather = new Weather(theme, map);
+  root.add(weather.root);
 
   return {
     root,
     sun,
     fog: new THREE.Fog(theme.fog, theme.fogNear, theme.fogFar),
-    update(t) {
+    environment: env.texture,
+    environmentIntensity: theme.night ? 0.9 : theme.snowfall ? 0.38 : 0.5,
+    update(t, dt = 0, eye = null) {
       for (const fn of anim) fn(t);
+      if (eye) weather.update(dt, t, eye);
     },
     dispose() {
+      env.dispose();
       root.traverse((o) => {
         o.geometry?.dispose();
       });

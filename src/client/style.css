@@ -168,7 +168,12 @@ nav button { border: 0; background: none; border-radius: 0; border-bottom: 2px s
 nav button.on { opacity: 1; border-bottom-color: var(--blue); }
 .grid { display: grid; gap: 8px; }
 .grid.modes { grid-template-columns: repeat(4, 1fr); }
-.grid.maps, .grid.guns { grid-template-columns: repeat(3, 1fr); }
+.grid.guns { grid-template-columns: repeat(3, 1fr); }
+.grid.maps { grid-template-columns: repeat(4, 1fr); }
+.seed { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 8px; font-size: 13px; }
+.seed b { color: var(--blue); text-transform: uppercase; letter-spacing: 0.1em; margin-right: auto; }
+.seed input { width: 90px; background: rgba(0, 0, 0, 0.35); color: inherit; border: 1px solid rgba(255, 255, 255, 0.25); border-radius: 4px; padding: 4px 8px; font: inherit; }
+.seed button { padding: 5px 12px; }
 .card { text-align: left; display: flex; flex-direction: column; gap: 3px; padding: 9px 11px; }
 .card small { opacity: 0.65; font-size: 11px; line-height: 1.35; }
 .card.on, .chips button.on { border-color: var(--blue); background: rgba(57, 198, 255, 0.16); box-shadow: inset 0 0 0 1px var(--blue); }

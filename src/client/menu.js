@@ -8,14 +8,14 @@ import { esc, scoreboardHtml } from './hud.js';
 
 const $ = (id) => document.getElementById(id);
 
-function thumbnail(id) {
-  const map = MAPS[id]();
+function thumbnail(id, seed) {
+  const map = MAPS[id](seed);
   const s = 4;
   const c = document.createElement('canvas');
   c.width = map.halfD * 2 * s;
   c.height = map.halfW * 2 * s;
   const g = c.getContext('2d');
-  const base = { foundry: '#3a3038', saltmarket: '#8d7a55', whiteout: '#b9c6d4' }[id];
+  const base = { industry: '#3a3038', town: '#8d7a55', mountains: '#b9c6d4', city: '#262a48' }[map.theme.horizon];
   g.fillStyle = base;
   g.fillRect(0, 0, c.width, c.height);
   for (const b of [...map.boxes].sort((p, q) => p.y1 - q.y1)) {
@@ -42,7 +42,8 @@ const SETTINGS_FORM = [
   range('volume', 'Master volume', 0, 1, 0.05, (v) => `${Math.round(v * 100)}%`),
   range('sfx', 'Effects volume', 0, 1, 0.05, (v) => `${Math.round(v * 100)}%`),
   range('music', 'Music volume', 0, 1, 0.05, (v) => `${Math.round(v * 100)}%`),
-  { type: 'select', key: 'quality', label: 'Graphics', options: [['low', 'Low'], ['medium', 'Medium'], ['high', 'High']] },
+  { type: 'select', key: 'quality', label: 'Graphics', options: [['auto', 'Auto'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['ultra', 'Ultra']] },
+  check('motionBlur', 'Motion blur'),
   check('invertY', 'Invert vertical look'),
   check('toggleAds', 'Click to toggle aiming'),
   check('toggleCrouch', 'Press to toggle crouch'),
@@ -57,10 +58,31 @@ export class Menu {
   constructor(actions) {
     this.actions = actions;
     this.tab = 'play';
-    this.thumbs = Object.fromEntries(MAP_LIST.map((m) => [m.id, thumbnail(m.id)]));
+    this.thumbs = Object.fromEntries(MAP_LIST.filter((m) => m.id !== 'random').map((m) => [m.id, thumbnail(m.id)]));
+    this.arenas = new Map();
     document.addEventListener('click', (e) => this.click(e));
     document.addEventListener('input', (e) => this.input(e));
     document.addEventListener('change', (e) => this.input(e));
+  }
+
+  // The generated arena for the current seed.
+  arena() {
+    const seed = store.choice.mapSeed;
+    if (!this.arenas.has(seed)) {
+      this.arenas.set(seed, { name: MAPS.random(seed).name, thumb: thumbnail('random', seed) });
+    }
+    return this.arenas.get(seed);
+  }
+
+  mapName() {
+    return store.choice.map === 'random' ? this.arena().name : MAP_LIST.find((m) => m.id === store.choice.map).name;
+  }
+
+  setSeed(seed) {
+    store.choice.mapSeed = seed;
+    save();
+    this.actions.previewMap();
+    this.renderMain();
   }
 
   click(e) {
@@ -77,6 +99,8 @@ export class Menu {
       if (key === 'map') this.actions.previewMap();
       if (['primary', 'tactical', 'perk'].includes(key)) this.refreshLoadout();
       else this.renderMain();
+    } else if (action === 'reroll') {
+      this.setSeed(1 + Math.floor(Math.random() * 99999));
     } else if (action === 'attach') {
       const id = store.choice.primary;
       store.choice.attach = { ...store.choice.attach, [id]: { ...store.choice.attach[id], [key]: value } };
@@ -93,6 +117,11 @@ export class Menu {
   }
 
   input(e) {
+    if (e.target.matches('[data-seed]')) {
+      const seed = Math.abs(Math.floor(Number(e.target.value))) % 1000000;
+      if (e.type === 'change' && seed !== store.choice.mapSeed) this.setSeed(seed);
+      return;
+    }
     const el = e.target.closest('[data-setting]');
     if (!el) return;
     const key = el.dataset.setting;
@@ -144,15 +173,18 @@ export class Menu {
   playHtml() {
     const c = store.choice;
     const modes = MODES.map((m) => `<button class="card ${c.mode === m.id ? 'on' : ''}" data-do="choose" data-key="mode" data-value="${m.id}"><b>${m.name}</b><small>${m.desc}</small></button>`).join('');
-    const maps = MAP_LIST.map((m) => `<button class="card map ${c.map === m.id ? 'on' : ''}" data-do="choose" data-key="map" data-value="${m.id}"><img src="${this.thumbs[m.id]}" alt=""><b>${m.name}</b><small>${m.desc}</small></button>`).join('');
+    const maps = MAP_LIST.map((m) => `<button class="card map ${c.map === m.id ? 'on' : ''}" data-do="choose" data-key="map" data-value="${m.id}"><img src="${m.id === 'random' ? this.arena().thumb : this.thumbs[m.id]}" alt=""><b>${m.name}</b><small>${m.desc}</small></button>`).join('');
+    const seedRow = c.map === 'random'
+      ? `<div class="seed"><b>${this.arena().name}</b><label>Seed <input type="number" data-seed value="${c.mapSeed}" min="0" max="999999"></label><button data-do="reroll">New arena</button></div>`
+      : '';
     const skills = Object.entries(SKILLS).map(([id, s]) => [id, s.label]);
     return `<h3>Mode</h3><div class="grid modes">${modes}</div>
-      <h3>Map</h3><div class="grid maps">${maps}</div>
+      <h3>Map</h3><div class="grid maps">${maps}</div>${seedRow}
       <div class="row">
         <div><h3>Enemy bots</h3>${this.chips('difficulty', skills)}</div>
         <div><h3>Your two bots</h3>${this.chips('ally', [['match', 'Same'], ...skills])}</div>
       </div>
-      <button class="start" data-do="start">Deploy<small>3 v 3 · ${MODES.find((m) => m.id === c.mode).name} · ${MAP_LIST.find((m) => m.id === c.map).name} · ${WEAPONS[c.primary].name}</small></button>`;
+      <button class="start" data-do="start">Deploy<small>3 v 3 · ${MODES.find((m) => m.id === c.mode).name} · ${this.mapName()} · ${WEAPONS[c.primary].name}</small></button>`;
   }
 
   loadoutHtml() {

@@ -1,8 +1,4 @@
 import * as THREE from 'three';
-import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
-import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
-import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
-import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { Match } from '../sim/match.js';
 import { MODES } from '../sim/modes.js';
 import { clamp, damp, lerp, wrapAngle, anglesTo, dist3 } from '../core/math.js';
@@ -18,9 +14,11 @@ import { store, save } from './storage.js';
 import { Recorder, Replay } from './replay.js';
 import { Chatter } from './chatter.js';
 import { TouchControls, isTouchDevice } from './touch.js';
+import { Post } from './post.js';
 import { weaponName } from './hud.js';
 
 const STEP = 1 / 60;
+const QUALITY = ['low', 'medium', 'high', 'ultra'];
 const count = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const METAL = new Set(['metal', 'metalwall', 'rust', 'hazard', 'containerRed', 'containerBlue', 'containerGreen', 'containerOrange', 'tank']);
 
@@ -56,6 +54,10 @@ class Game {
     this.frames = 0;
     this.fpsT = 0;
     this.clock = 0;
+    this.autoLevel = clamp(store.autoLevel ?? 3, 0, 3);
+    this.tune = { t: 0, frames: 0 };
+    this.damageFx = 0;
+    this.motion = { x: 0, y: 0, yaw: 0, pitch: 0 };
 
     this.menu = new Menu({
       start: () => this.start(),
@@ -126,7 +128,8 @@ class Game {
     // Phones start on the lighter graphics setting.
     if (!store.touchTuned) {
       store.touchTuned = true;
-      store.settings.quality = 'medium';
+      store.settings.quality = 'auto';
+      this.autoLevel = Math.min(this.autoLevel, 2);
       save();
       this.applySettings('quality');
     }
@@ -163,47 +166,56 @@ class Game {
     }
   }
 
+  // 'auto' starts near the top and steps down if the machine cannot keep up.
+  quality() {
+    const q = store.settings.quality;
+    return q === 'auto' ? QUALITY[this.autoLevel] : q;
+  }
+
   applySettings(key) {
     this.audio.applyVolumes();
     if (key === 'quality') {
-      const q = store.settings.quality;
-      this.renderer.setPixelRatio(q === 'low' ? Math.min(1, window.devicePixelRatio) * 0.75 : q === 'medium' ? 1 : Math.min(1.75, window.devicePixelRatio || 1));
+      const q = this.quality();
+      const dpr = window.devicePixelRatio || 1;
+      this.renderer.setPixelRatio(q === 'low' ? Math.min(1, dpr) * 0.75 : q === 'medium' ? 1 : Math.min(q === 'ultra' ? 1.75 : 1.5, dpr));
       this.renderer.shadowMap.enabled = q !== 'low';
       if (this.level) {
         this.level.sun.castShadow = q !== 'low';
-        this.level.sun.shadow.mapSize.setScalar(q === 'high' ? 2048 : 1024);
+        this.level.sun.shadow.mapSize.setScalar(q === 'ultra' ? 4096 : q === 'high' ? 2048 : 1024);
         this.level.sun.shadow.map?.dispose();
         this.level.sun.shadow.map = null;
         this.scene.traverse((o) => o.material && !Array.isArray(o.material) && (o.material.needsUpdate = true));
       }
-      this.buildComposer();
+      this.post?.dispose();
+      this.post = q === 'low' ? null : new Post(this.renderer, q);
+      if (this.post && this.match) this.post.setTheme(this.match.map.theme);
     }
     this.resize();
   }
 
-  buildComposer() {
-    this.composer?.dispose();
-    this.composer = null;
-    if (store.settings.quality !== 'high') return;
-    const size = new THREE.Vector2(window.innerWidth, window.innerHeight);
-    const target = new THREE.WebGLRenderTarget(1, 1, { samples: 4, type: THREE.HalfFloatType });
-    const composer = new EffectComposer(this.renderer, target);
-    this.renderPass = new RenderPass(this.scene, this.camera);
-    composer.addPass(this.renderPass);
-    composer.addPass(new UnrealBloomPass(size, 0.32, 0.5, 0.92));
-    composer.addPass(new OutputPass());
-    this.composer = composer;
+  autoTune(dt) {
+    if (store.settings.quality !== 'auto' || this.state !== 'playing' || document.hidden || this.autoLevel <= 0) return;
+    this.tune.t += dt;
+    this.tune.frames++;
+    if (this.tune.t < 4) return;
+    const fps = this.tune.frames / this.tune.t;
+    this.tune = { t: 0, frames: 0 };
+    if (fps < 48) {
+      this.autoLevel--;
+      store.autoLevel = this.autoLevel;
+      save();
+      this.applySettings('quality');
+    }
   }
 
   resize() {
     const w = window.innerWidth;
     const h = window.innerHeight;
     this.renderer.setSize(w, h, false);
+    this.post?.setSize();
     this.camera.aspect = w / h;
     this.viewmodel.camera.aspect = w / h;
     this.viewmodel.camera.updateProjectionMatrix();
-    this.composer?.setPixelRatio(this.renderer.getPixelRatio());
-    this.composer?.setSize(w, h);
     this.camera.updateProjectionMatrix();
   }
 
@@ -227,12 +239,18 @@ class Game {
         this.level.dispose();
         this.level.sun.shadow.map?.dispose();
       }
-      this.level = buildLevel(match.map);
+      this.level = buildLevel(match.map, this.renderer);
       this.scene.add(this.level.root);
       this.scene.fog = this.level.fog;
+      this.scene.environment = this.level.environment;
+      this.scene.environmentIntensity = this.level.environmentIntensity;
+      this.viewmodel.scene.environment = this.level.environment;
+      this.viewmodel.scene.environmentIntensity = this.level.environmentIntensity;
+      this.post?.setTheme(match.map.theme);
       this.mapId = match.map.id;
       this.viewmodel.setTheme(match.map.theme);
-      this.level.sun.castShadow = store.settings.quality !== 'low';
+      this.level.sun.castShadow = this.quality() !== 'low';
+      this.level.sun.shadow.mapSize.setScalar(this.quality() === 'ultra' ? 4096 : 2048);
     }
     this.effects?.dispose();
     this.effects = new Effects(this.scene, match.map.theme, match.map);
@@ -252,7 +270,7 @@ class Game {
   // Bots playing each other behind the menu.
   startAttract() {
     this.audio.stopAmbient();
-    this.load(new Match({ mapId: store.choice.map, modeId: 'tdm', difficulty: 'regular', human: false, seed: (Math.random() * 1e6) | 0, limit: 9999 }));
+    this.load(new Match({ mapId: store.choice.map, mapSeed: store.choice.mapSeed, modeId: 'tdm', difficulty: 'regular', human: false, seed: (Math.random() * 1e6) | 0, limit: 9999 }));
     for (let i = 0; i < 400; i++) this.match.step(STEP);
     this.match.takeEvents();
     this.prevPos = this.match.soldiers.map((s) => ({ ...s.pos }));
@@ -277,7 +295,7 @@ class Game {
     this.audio.unlock();
     this.audio.stopMusic();
     const match = new Match({
-      mapId: c.map, modeId: c.mode, difficulty: c.difficulty,
+      mapId: c.map, mapSeed: c.mapSeed, modeId: c.mode, difficulty: c.difficulty,
       allyDifficulty: c.ally === 'match' ? null : c.ally,
       loadout: this.loadout(c),
       seed: overrides.seed ?? ((Math.random() * 1e9) | 0),
@@ -508,6 +526,7 @@ class Game {
           }
           if (e.victim === me) {
             this.hud.hurt(e.from, e.amount);
+            this.damageFx = Math.min(1, this.damageFx + e.amount / 60);
             this.shake = Math.min(1, this.shake + e.amount / 90);
             this.audio.play('hurt', { volume: 0.8 });
           }
@@ -957,7 +976,7 @@ class Game {
 
     const match = this.match;
     const me = this.me;
-    this.level.update(this.clock);
+    this.level.update(this.clock, fdt, this.camera.position);
     this.effects.syncSmokes(match.smokes, fdt);
     this.effects.syncGrenades(match.projectiles, fdt);
     this.effects.syncZones(match.mode.zones, me?.team ?? 0, this.clock);
@@ -970,6 +989,18 @@ class Game {
     this.showGun = ghost ? ghost.alive && !!ghost.weapon.def : !!me && me.alive && this.state !== 'ended';
     if (this.showGun) this.viewmodel.update(ghost || me, ghost ? fdt * this.replay.speed : fdt, ghost ? {} : look);
     document.getElementById('clickme').hidden = !(this.state === 'playing' && !this.noLock && !document.pointerLockElement && !this.input.usingPad);
+
+    // Effects that depend on what the player is doing.
+    this.damageFx = damp(this.damageFx, 0, 3.5, fdt);
+    const mv = this.motion;
+    const turnX = wrapAngle(this.camera.rotation.y - mv.yaw);
+    const turnY = this.camera.rotation.x - mv.pitch;
+    mv.yaw = this.camera.rotation.y;
+    mv.pitch = this.camera.rotation.x;
+    const blur = me && this.state === 'playing' && store.settings.motionBlur && fdt > 0 && Math.abs(turnX) < 0.5 ? 0.22 : 0;
+    mv.x = clamp(-turnX * blur, -0.025, 0.025);
+    mv.y = clamp(turnY * blur, -0.025, 0.025);
+    this.autoTune(dt);
 
     if (!me) return;
     this.audio.setListener(this.camera.position, this.camera.rotation.y, this.camera.rotation.x);
@@ -1000,15 +1031,25 @@ class Game {
 
   render() {
     const r = this.renderer;
-    if (this.composer) this.composer.render();
-    else {
+    const overlay = this.showGun ? this.viewmodel.scene : null;
+    if (this.post) {
+      const me = this.me;
+      const low = me && me.alive ? clamp((45 - me.hp) / 45, 0, 1) : 0;
+      this.post.render(this.scene, this.camera, overlay, this.viewmodel.camera, {
+        time: this.clock,
+        damage: me ? Math.min(1, this.damageFx + low * 0.5) : 0,
+        aim: me && me.alive && !this.viewmodel.scoped ? me.adsT : 0,
+        motionX: this.motion.x,
+        motionY: this.motion.y,
+      });
+    } else {
       r.setRenderTarget(null);
       r.clear();
       r.render(this.scene, this.camera);
-    }
-    if (this.showGun) {
-      r.clearDepth();
-      r.render(this.viewmodel.scene, this.viewmodel.camera);
+      if (overlay) {
+        r.clearDepth();
+        r.render(overlay, this.viewmodel.camera);
+      }
     }
   }
 }

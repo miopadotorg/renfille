@@ -51,8 +51,8 @@ const THEMES = {
     names: ['Neon Docks', 'Blackwater', 'Night Shift', 'Vantage Point', 'Midnight Freight', 'Undercity'],
     theme: {
       sky: ['#05070f', '#141b3a', '#3a2a5c'], fog: '#1a1c33', fogNear: 30, fogFar: 100,
-      sun: { color: '#9db4ff', intensity: 1.5, dir: [0.35, 0.7, -0.45] },
-      ambient: { sky: '#6a78c8', ground: '#3a2f52', intensity: 1.7 },
+      sun: { color: '#a8bcff', intensity: 2.1, dir: [0.35, 0.7, -0.45] },
+      ambient: { sky: '#8b9ae6', ground: '#54446e', intensity: 2.6 },
       ground: 'asphalt', dust: '#8a90b0', horizon: 'city', rain: true, night: true,
     },
     edge: 'concrete', wall: 'metalwall', deck: 'concrete', roof: 'metal', cover: 'concrete', trim: 'hazard',
@@ -226,8 +226,10 @@ function dress(k, t, id, rng) {
     k.deco('neon', -edge, 3.2, 10, { text: 'FREIGHT', w: 5, color: '#ff4fd8', axis: 'z' });
     k.deco('neon', edge, 3.6, 4, { text: 'HARBOUR', w: 6, color: '#4fd8ff', axis: 'z' });
     k.deco('neon', 0, 3.4, HALF_D - 0.4, { text: 'NIGHT MARKET', w: 7, color: '#ffd24f', axis: 'x' });
-    k.light(-18, 3, 10, '#ff4fd8', 14, 14);
-    k.light(18, 3, 4, '#4fd8ff', 14, 14);
+    for (const [x, z, color] of [[-edge, 2, '#4fd8ff'], [edge, 16, '#ff4fd8']]) {
+      k.deco('streetlamp', x, 0, z, { color });
+      k.light(x - Math.sign(x) * 1.2, 4, z, color, 22, 13);
+    }
   }
   for (let i = 0; i < 3; i++) k.deco('puddle', rng.range(-18, 18), 0.01, rng.range(3, 25), { r: rng.range(0.8, 1.6) });
 }
