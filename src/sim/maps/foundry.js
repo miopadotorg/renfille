@@ -15,7 +15,7 @@ export function foundry() {
       fogNear: 35,
       fogFar: 110,
       sun: { color: '#ffb487', intensity: 2.6, dir: [-0.5, 0.55, 0.65] },
-      ambient: { sky: '#8c93c4', ground: '#5a4234', intensity: 1.25 },
+      ambient: { sky: '#a9b0e0', ground: '#7a5a46', intensity: 1.6 },
       ground: 'asphalt',
       dust: '#c9a58a',
       horizon: 'industry',
@@ -81,7 +81,7 @@ export function foundry() {
 
     k.deco('pipe', -21.6, 4.2, 12, { axis: 'z', len: 24, r: 0.25 });
     k.deco('pipe', -21.6, 3.5, 12, { axis: 'z', len: 24, r: 0.15 });
-    k.deco('sign', 0, 2.9, 20.3, { text: 'SECTOR 7', w: 3 });
+    k.deco('sign', 0, 1.9, 19.19, { text: 'SECTOR 7', w: 2 });
     k.deco('stripe', 0, 0.012, 16, { w: 12, d: 0.25 });
     k.deco('puddle', -11, 0.01, 12, { r: 1.6 });
     k.deco('puddle', 9, 0.01, 4, { r: 1.1 });

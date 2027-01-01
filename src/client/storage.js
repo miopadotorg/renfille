@@ -1,0 +1,54 @@
+// Settings and career progress, kept in localStorage.
+const KEY = 'renfille.v1';
+
+export const DEFAULT_SETTINGS = {
+  sensitivity: 1, adsSensitivity: 0.8, fov: 80, invertY: false, volume: 0.8, sfx: 1, music: 0.6,
+  announcer: true, hrtf: true, quality: 'high', showFps: false, toggleAds: false, toggleCrouch: false,
+};
+
+export const DEFAULT_CHOICE = {
+  mode: 'tdm', map: 'foundry', difficulty: 'regular', ally: 'match', primary: 'harrier', tactical: 'flash',
+};
+
+const EMPTY_CAREER = { xp: 0, kills: 0, deaths: 0, wins: 0, losses: 0, draws: 0, matches: 0, headshots: 0, bestStreak: 0 };
+
+function read() {
+  try {
+    return JSON.parse(localStorage.getItem(KEY)) || {};
+  } catch {
+    return {};
+  }
+}
+
+const saved = read();
+export const store = {
+  settings: { ...DEFAULT_SETTINGS, ...saved.settings },
+  choice: { ...DEFAULT_CHOICE, ...saved.choice },
+  career: { ...EMPTY_CAREER, ...saved.career },
+};
+
+export function save() {
+  try {
+    localStorage.setItem(KEY, JSON.stringify(store));
+  } catch {
+    // Private windows may refuse storage; the game still works.
+  }
+}
+
+const RANKS = [
+  'Recruit', 'Private', 'Corporal', 'Sergeant', 'Staff Sergeant', 'Warden', 'Lieutenant', 'Captain',
+  'Major', 'Colonel', 'Commander', 'Vanguard', 'Marshal', 'Legend',
+];
+
+// Level n starts at 500·n·(n+1)/2 XP.
+export function levelInfo(xp) {
+  let level = 1;
+  let floor = 0;
+  let need = 800;
+  while (xp >= floor + need) {
+    floor += need;
+    level++;
+    need = 800 + (level - 1) * 400;
+  }
+  return { level, rank: RANKS[Math.min(RANKS.length - 1, Math.floor((level - 1) / 2))], into: xp - floor, need };
+}

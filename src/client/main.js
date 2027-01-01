@@ -1,0 +1,817 @@
+import * as THREE from 'three';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { Match } from '../sim/match.js';
+import { MODES } from '../sim/modes.js';
+import { clamp, damp, lerp, wrapAngle, anglesTo, dist3 } from '../core/math.js';
+import { buildLevel } from './scene.js';
+import { SoldierModel, Corpse } from './characters.js';
+import { Viewmodel } from './viewmodel.js';
+import { Effects } from './effects.js';
+import { Audio } from './audio.js';
+import { Input } from './input.js';
+import { Hud } from './hud.js';
+import { Menu } from './menu.js';
+import { store, save } from './storage.js';
+
+const STEP = 1 / 60;
+const METAL = new Set(['metal', 'metalwall', 'rust', 'hazard', 'containerRed', 'containerBlue', 'containerGreen', 'containerOrange', 'tank']);
+
+const canvas = document.getElementById('game');
+const params = new URLSearchParams(location.search);
+
+class Game {
+  constructor() {
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.05;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer.autoClear = false;
+    this.camera = new THREE.PerspectiveCamera(60, 1, 0.08, 600);
+    this.camera.rotation.order = 'YXZ';
+    this.scene = new THREE.Scene();
+    this.audio = new Audio(store.settings);
+    this.input = new Input(canvas, store.settings);
+    this.hud = new Hud(store.settings);
+    this.viewmodel = new Viewmodel();
+    this.state = 'menu';
+    this.models = [];
+    this.corpses = [];
+    this.prevPos = [];
+    this.acc = 0;
+    this.shake = 0;
+    this.eyeY = 1.6;
+    this.fps = 60;
+    this.frames = 0;
+    this.fpsT = 0;
+    this.clock = 0;
+
+    this.menu = new Menu({
+      start: () => this.start(),
+      resume: () => this.resume(),
+      quit: () => this.toMenu(),
+      previewMap: () => this.startAttract(),
+      sound: (n) => {
+        this.audio.unlock();
+        this.audio.play(n);
+        if (this.state === 'menu') this.audio.startMusic();
+      },
+      settingsChanged: (key) => this.applySettings(key),
+    });
+
+    this.input.onAction = (a) => this.action(a);
+    window.addEventListener('resize', () => this.resize());
+    document.addEventListener('pointerlockchange', () => {
+      if (!document.pointerLockElement && this.state === 'playing' && !this.noLock) this.pause();
+    });
+    window.addEventListener('keydown', (e) => {
+      if (e.code === 'Escape') {
+        if (this.state === 'playing') this.pause();
+        else if (this.state === 'paused' && performance.now() - this.pausedAt > 400) this.resume();
+      }
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden && this.state === 'playing') this.pause();
+    });
+    window.addEventListener('beforeunload', (e) => {
+      if (this.state === 'playing' && !this.noLock) e.preventDefault();
+    });
+    canvas.addEventListener('click', () => {
+      if (this.state === 'playing' && !document.pointerLockElement) this.lock();
+    });
+    // Browsers only allow sound after a gesture.
+    window.addEventListener('pointerdown', () => {
+      this.audio.unlock();
+      if (this.state === 'menu') this.audio.startMusic();
+    });
+
+    this.applySettings('quality');
+    this.startAttract();
+    this.menu.main();
+    this.hud.show(false);
+    document.getElementById('loading').hidden = true;
+    this.last = performance.now();
+    requestAnimationFrame((t) => this.frame(t));
+  }
+
+  applySettings(key) {
+    this.audio.applyVolumes();
+    if (key === 'quality') {
+      const q = store.settings.quality;
+      this.renderer.setPixelRatio(q === 'low' ? Math.min(1, window.devicePixelRatio) * 0.75 : q === 'medium' ? 1 : Math.min(1.75, window.devicePixelRatio || 1));
+      this.renderer.shadowMap.enabled = q !== 'low';
+      if (this.level) {
+        this.level.sun.castShadow = q !== 'low';
+        this.level.sun.shadow.mapSize.setScalar(q === 'high' ? 2048 : 1024);
+        this.level.sun.shadow.map?.dispose();
+        this.level.sun.shadow.map = null;
+        this.scene.traverse((o) => o.material && !Array.isArray(o.material) && (o.material.needsUpdate = true));
+      }
+      this.buildComposer();
+    }
+    this.resize();
+  }
+
+  buildComposer() {
+    this.composer?.dispose();
+    this.composer = null;
+    if (store.settings.quality !== 'high') return;
+    const size = new THREE.Vector2(window.innerWidth, window.innerHeight);
+    const target = new THREE.WebGLRenderTarget(1, 1, { samples: 4, type: THREE.HalfFloatType });
+    const composer = new EffectComposer(this.renderer, target);
+    this.renderPass = new RenderPass(this.scene, this.camera);
+    composer.addPass(this.renderPass);
+    composer.addPass(new UnrealBloomPass(size, 0.32, 0.5, 0.92));
+    composer.addPass(new OutputPass());
+    this.composer = composer;
+  }
+
+  resize() {
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    this.renderer.setSize(w, h, false);
+    this.camera.aspect = w / h;
+    this.viewmodel.camera.aspect = w / h;
+    this.viewmodel.camera.updateProjectionMatrix();
+    this.composer?.setPixelRatio(this.renderer.getPixelRatio());
+    this.composer?.setSize(w, h);
+    this.camera.updateProjectionMatrix();
+  }
+
+  // Settings give a horizontal field of view; three.js wants vertical.
+  baseFov() {
+    return (2 * Math.atan(Math.tan((store.settings.fov * Math.PI) / 360) * (9 / 16)) * 180) / Math.PI;
+  }
+
+  load(match) {
+    const sameMap = this.mapId === match.map.id;
+    this.match = match;
+    if (!sameMap) {
+      if (this.level) {
+        this.scene.remove(this.level.root);
+        this.level.dispose();
+      }
+      this.level = buildLevel(match.map);
+      this.scene.add(this.level.root);
+      this.scene.fog = this.level.fog;
+      this.mapId = match.map.id;
+      this.viewmodel.setTheme(match.map.theme);
+      this.level.sun.castShadow = store.settings.quality !== 'low';
+    }
+    this.effects?.dispose();
+    this.effects = new Effects(this.scene, match.map.theme, match.map);
+    for (const m of this.models) {
+      this.scene.remove(m.root);
+      m.dispose();
+    }
+    for (const c of this.corpses) this.scene.remove(c.group);
+    this.corpses = [];
+    this.models = match.soldiers.map((s) => {
+      const model = new SoldierModel(s.team);
+      this.scene.add(model.root);
+      return model;
+    });
+    this.prevPos = match.soldiers.map((s) => ({ ...s.pos }));
+    this.acc = 0;
+    this.shake = 0;
+  }
+
+  // Bots playing each other behind the menu.
+  startAttract() {
+    this.audio.stopAmbient();
+    this.load(new Match({ mapId: store.choice.map, modeId: 'tdm', difficulty: 'regular', human: false, seed: (Math.random() * 1e6) | 0, limit: 9999 }));
+    for (let i = 0; i < 400; i++) this.match.step(STEP);
+    this.match.takeEvents();
+    this.prevPos = this.match.soldiers.map((s) => ({ ...s.pos }));
+  }
+
+  lock() {
+    if (this.noLock) return;
+    try {
+      const p = canvas.requestPointerLock({ unadjustedMovement: true });
+      p?.catch?.(() => canvas.requestPointerLock()?.catch?.(() => {}));
+    } catch {
+      canvas.requestPointerLock();
+    }
+  }
+
+  start(overrides = {}) {
+    const c = { ...store.choice, ...overrides };
+    this.audio.unlock();
+    this.audio.stopMusic();
+    const match = new Match({
+      mapId: c.map, modeId: c.mode, difficulty: c.difficulty,
+      allyDifficulty: c.ally === 'match' ? null : c.ally,
+      loadout: { primary: c.primary, tactical: c.tactical },
+      seed: overrides.seed ?? ((Math.random() * 1e9) | 0),
+      limit: overrides.limit || 0,
+    });
+    match.order = 'auto';
+    this.load(match);
+    this.me = match.player;
+    this.input.yaw = this.me.yaw;
+    this.input.pitch = 0;
+    this.input.clear();
+    this.input.active = true;
+    this.hud.reset(match);
+    this.hud.show(true);
+    this.menu.hide();
+    document.activeElement?.blur?.();
+    this.state = 'playing';
+    this.spectate = null;
+    this.deathInfo = null;
+    this.stats = { headshots: 0, bestStreak: 0 };
+    this.audio.startAmbient(match.map.theme);
+    const mode = MODES.find((m) => m.id === c.mode);
+    this.hud.banner(mode.name, mode.desc, '', 3);
+    this.countdown = 4;
+    this.lock();
+  }
+
+  pause() {
+    this.state = 'paused';
+    this.pausedAt = performance.now();
+    this.input.active = false;
+    this.input.clear();
+    this.menu.pause();
+    if (document.pointerLockElement) document.exitPointerLock();
+  }
+
+  resume() {
+    this.state = 'playing';
+    this.input.active = true;
+    this.menu.hide();
+    document.activeElement?.blur?.();
+    this.lock();
+  }
+
+  toMenu() {
+    this.state = 'menu';
+    this.input.active = false;
+    this.me = null;
+    this.hud.show(false);
+    if (document.pointerLockElement) document.exitPointerLock();
+    this.startAttract();
+    this.menu.main();
+    this.audio.startMusic();
+  }
+
+  action(a) {
+    if (this.state !== 'playing') return;
+    const m = this.match;
+    const me = this.me;
+    if (a === 'pause') return this.pause();
+    if (a === 'click') {
+      if (!me.alive && !m.mode.respawn) this.nextSpectate();
+    } else if (a === 'order') {
+      m.order = m.order === 'auto' ? 'follow' : m.order === 'follow' ? 'hold' : 'auto';
+      if (m.order === 'hold') m.holdPoint = { ...me.pos };
+      for (const b of m.bots) b.objectiveT = 0;
+      this.audio.play('ui', { volume: 0.8 });
+      this.audio.say(m.order === 'follow' ? 'Squad, on me' : m.order === 'hold' ? 'Hold this position' : 'Weapons free');
+    } else if (me.alive) {
+      m.useStreak(me, a);
+    }
+  }
+
+  nextSpectate() {
+    const list = this.match.soldiers.filter((s) => s.team === this.me.team && s.alive && s !== this.me);
+    if (!list.length) return;
+    this.spectate = list[(list.indexOf(this.spectate) + 1) % list.length];
+  }
+
+  // World position of a shooter's muzzle for flashes and tracers.
+  muzzleOf(soldier) {
+    if (soldier === this.viewer && this.viewer === this.me) {
+      const v = this.viewmodel.muzzle(new THREE.Vector3());
+      // Match the apparent on-screen position despite the differing FOVs.
+      const k = Math.tan((this.camera.fov * Math.PI) / 360) / Math.tan((this.viewmodel.camera.fov * Math.PI) / 360);
+      v.x *= k;
+      v.y *= k;
+      return v.applyMatrix4(this.camera.matrixWorld);
+    }
+    return this.models[soldier.id].muzzleWorld(new THREE.Vector3());
+  }
+
+  muffled(at) {
+    const cam = this.camera.position;
+    return !this.match.world.lineOfSight({ x: cam.x, y: cam.y, z: cam.z }, at);
+  }
+
+  surface(s) {
+    if (this.match.map.theme.ground === 'snow' && s.pos.y < 0.05) return 'stepSnow';
+    let mat = null;
+    this.match.world.forOverlaps(s.pos.x - 0.2, s.pos.y - 0.1, s.pos.z - 0.2, s.pos.x + 0.2, s.pos.y, s.pos.z + 0.2, (b) => {
+      mat = b.mat;
+      return true;
+    });
+    return mat && METAL.has(mat) ? 'stepMetal' : 'step';
+  }
+
+  handle(events) {
+    const m = this.match;
+    const fx = this.effects;
+    const me = this.me;
+    const live = this.state === 'playing';
+    const viewer = this.viewer;
+    const sound = (name, soldier, volume = 1) => {
+      if (!live && this.state !== 'ended') return;
+      if (soldier === viewer) this.audio.play(name, { volume });
+      else {
+        const at = soldier.eye();
+        this.audio.play(name, { at, volume, muffled: this.muffled(at) });
+      }
+    };
+    const at = (name, p, volume = 1) => {
+      if (live || this.state === 'ended') this.audio.play(name, { at: p, volume, muffled: this.muffled(p) });
+    };
+    const banner = (title, sub, tone, seconds) => live && this.hud.banner(title, sub, tone, seconds);
+
+    for (const e of events) {
+      switch (e.type) {
+        case 'shot': {
+          const s = e.soldier;
+          const own = s === viewer && s === me;
+          sound(e.weapon, s, own ? 0.6 : 0.9);
+          const muzzle = this.muzzleOf(s);
+          if (own) this.viewmodel.fired(s.weapon.def);
+          else {
+            this.models[s.id].recoil = 1;
+            fx.sprite(fx.flashTex, muzzle, { size: 0.45, life: 0.05, additive: true });
+            fx.light(muzzle, '#ffb860', 12, 0.07);
+          }
+          fx.casing(
+            own ? { x: muzzle.x, y: muzzle.y - 0.03, z: muzzle.z } : muzzle,
+            { x: Math.cos(s.yaw), z: -Math.sin(s.yaw) },
+          );
+          for (let i = 0; i < e.ends.length; i++) {
+            const end = e.ends[i];
+            if (i < 3) fx.tracer(muzzle, end, me && s.team !== me.team ? '#ff9a6a' : '#ffe09a');
+            if (!end.flesh && end.normal) fx.impact(end, end.normal, end.mat);
+          }
+          if (me && s.team !== me.team) {
+            this.hud.ping(s.id);
+            // Near misses crack past the ear.
+            const cam = this.camera.position;
+            const d = e.ends[0];
+            const dx = d.x - e.origin.x;
+            const dy = d.y - e.origin.y;
+            const dz = d.z - e.origin.z;
+            const len2 = dx * dx + dy * dy + dz * dz;
+            const k = ((cam.x - e.origin.x) * dx + (cam.y - e.origin.y) * dy + (cam.z - e.origin.z) * dz) / len2;
+            if (me.alive && !d.flesh && k > 0.1 && k < 0.98 && Math.hypot(e.origin.x + dx * k - cam.x, e.origin.y + dy * k - cam.y, e.origin.z + dz * k - cam.z) < 1.6) {
+              this.audio.play('whiz', { at: { x: e.origin.x + dx * k, y: e.origin.y + dy * k, z: e.origin.z + dz * k }, volume: 0.8 });
+            }
+          }
+          break;
+        }
+        case 'hit': {
+          if (e.at && e.victim !== viewer) fx.blood(e.at, e.from);
+          if (me && e.attacker === me && e.victim !== me) {
+            this.hud.hitmarker(e.killed, e.headshot);
+            this.audio.play(e.headshot ? 'head' : 'hit', { volume: 0.7 });
+          }
+          if (e.victim === me) {
+            this.hud.hurt(e.from, e.amount);
+            this.shake = Math.min(1, this.shake + e.amount / 90);
+            this.audio.play('hurt', { volume: 0.8 });
+          }
+          break;
+        }
+        case 'kill': {
+          const model = this.models[e.victim.id];
+          if (e.victim !== me) {
+            const p = e.victim.pos;
+            const corpse = new Corpse(model, e.from ? { x: p.x - e.from.x, z: p.z - e.from.z } : null);
+            this.scene.add(corpse.group);
+            this.corpses.push(corpse);
+          }
+          if (!me) break;
+          this.hud.feed(e, me);
+          if (e.killer === me) {
+            this.audio.play('kill', { volume: 0.8 });
+            this.hud.medal(e.medals);
+            if (e.headshot) this.stats.headshots++;
+            this.stats.bestStreak = Math.max(this.stats.bestStreak, me.streak);
+          }
+          if (e.victim === me) {
+            this.deathInfo = { killer: e.killer, weapon: e.weapon, headshot: e.headshot, dist: e.dist, t: 0 };
+            this.hud.death(this.deathInfo);
+            this.input.clear();
+          }
+          break;
+        }
+        case 'score':
+          if (e.soldier === me) this.hud.xp(e.points, e.label);
+          break;
+        case 'spawn':
+          if (e.soldier === me) {
+            this.input.yaw = me.yaw;
+            this.input.pitch = 0;
+            this.input.clear();
+            this.deathInfo = null;
+            this.hud.death(null);
+          }
+          this.prevPos[e.soldier.id] = { ...e.soldier.pos };
+          break;
+        case 'reload':
+          sound('reload', e.soldier, 0.8);
+          break;
+        case 'shell':
+          sound('shell', e.soldier, 0.8);
+          break;
+        case 'swap':
+          sound('swap', e.soldier, 0.7);
+          break;
+        case 'dry':
+          sound('dry', e.soldier, 0.8);
+          break;
+        case 'pin':
+          sound('pin', e.soldier, 0.8);
+          break;
+        case 'melee':
+          sound('knife', e.soldier, 0.9);
+          break;
+        case 'jump':
+          sound('jump', e.soldier, 0.5);
+          break;
+        case 'mantle':
+          sound('jump', e.soldier, 0.8);
+          break;
+        case 'slide':
+          sound('slide', e.soldier, 0.7);
+          break;
+        case 'land':
+          sound('land', e.soldier, Math.min(1, e.speed / 10));
+          if (e.soldier === me) this.viewmodel.land = Math.min(1, e.speed / 8);
+          break;
+        case 'footstep':
+          sound(this.surface(e.soldier), e.soldier, e.soldier === viewer ? (e.loud ? 0.3 : 0.18) : e.loud ? 1 : 0.6);
+          break;
+        case 'bounce':
+          at('bounce', e.at, 0.8);
+          break;
+        case 'explosion': {
+          fx.explosion(e.at, e.radius);
+          at('explosion', e.at, 1);
+          const d = dist3(e.at, this.camera.position);
+          this.shake = Math.min(1.4, this.shake + Math.max(0, 1 - d / 22));
+          break;
+        }
+        case 'smoke':
+          at('smoke', e.at, 1);
+          break;
+        case 'flash':
+          fx.flashbang(e.at);
+          at('flash', e.at, 1);
+          break;
+        case 'blinded':
+          if (e.soldier === me) {
+            this.hud.blind(e.time);
+            this.audio.play('ring', { volume: Math.min(1, e.time / 2) });
+          } else if (e.by === me && e.soldier.team !== me.team) {
+            this.hud.hitmarker(false, false);
+          }
+          break;
+        case 'capture': {
+          if (!me) break;
+          const ours = e.team === me.team;
+          this.audio.play(ours ? 'capture' : 'lost', { volume: 0.8 });
+          const what = e.zone.name === 'H' ? 'Zone' : `Flag ${e.zone.name}`;
+          banner(`${what} ${ours ? 'secured' : 'lost'}`, '', ours ? 'ally' : 'foe', 1.6);
+          if (e.zone.name !== 'H') this.audio.say(ours ? `${e.zone.name} captured` : `Enemy has taken ${e.zone.name}`);
+          break;
+        }
+        case 'hillMoved':
+          banner('Zone moved', 'Find the new position', '', 1.8);
+          this.audio.play('beep');
+          this.audio.say('Hotzone has moved');
+          break;
+        case 'overtime':
+          banner('Overtime', 'Take flag B', '', 2.2);
+          this.audio.play('go');
+          this.audio.say('Overtime. Take the flag');
+          break;
+        case 'streakReady':
+          if (e.soldier === me) {
+            this.audio.play('streak', { volume: 0.8 });
+            banner(`${e.streak.name} ready`, `Press ${['recon', 'barrage', 'plate'].indexOf(e.streak.id) + 3} to use`, 'ally', 2);
+            this.audio.say(`${e.streak.name} ready`);
+          }
+          break;
+        case 'streakUsed': {
+          if (!me) break;
+          const ours = e.soldier.team === me.team;
+          if (e.id === 'barrage') {
+            this.audio.play('jet', { volume: 0.9 });
+            banner(ours ? 'Mortars inbound' : 'Enemy mortars!', ours ? '' : 'Get under a roof', ours ? 'ally' : 'foe', 2);
+            this.audio.say(ours ? 'Mortars inbound' : 'Incoming mortars');
+          } else if (e.id === 'recon') {
+            this.audio.play('beep');
+            banner(ours ? 'Recon sweep active' : 'Enemy recon sweep', '', ours ? 'ally' : 'foe', 1.8);
+            this.audio.say(ours ? 'Recon online' : 'Enemy recon sweep');
+          } else if (e.soldier === me) {
+            this.audio.play('reload');
+            banner('Heavy plate on', 'Armoured, and faster reloads', 'ally', 1.8);
+          }
+          break;
+        }
+        case 'roundStart':
+          if (!me) break;
+          this.countdown = 4;
+          this.deathInfo = null;
+          this.spectate = null;
+          this.hud.death(null);
+          this.input.yaw = me.yaw;
+          this.input.pitch = 0;
+          for (const c of this.corpses) this.scene.remove(c.group);
+          this.corpses = [];
+          this.prevPos = m.soldiers.map((s) => ({ ...s.pos }));
+          if (m.mode.round > 1) banner(`Round ${m.mode.round}`, '', '', 2);
+          break;
+        case 'roundEnd': {
+          if (!me) break;
+          const won = e.winner === me.team;
+          banner(e.winner < 0 ? 'Round drawn' : won ? 'Round won' : 'Round lost', `${m.mode.score[me.team]} – ${m.mode.score[1 - me.team]}`, e.winner < 0 ? '' : won ? 'ally' : 'foe', 3.5);
+          this.audio.play(won ? 'capture' : 'lost');
+          this.audio.say(e.winner < 0 ? 'Draw' : won ? 'Round won' : 'Round lost');
+          break;
+        }
+        case 'go':
+          if (!me) break;
+          this.audio.play('go');
+          this.audio.say(m.mode.round > 1 ? 'Go' : 'Move out');
+          banner('Go', '', '', 0.7);
+          break;
+        case 'matchEnd':
+          if (me) this.finish();
+          break;
+        default:
+          break;
+      }
+    }
+  }
+
+  finish() {
+    const m = this.match;
+    const me = this.me;
+    const outcome = m.winner < 0 ? 'draw' : m.winner === me.team ? 'win' : 'loss';
+    const skill = { rookie: 0.6, regular: 1, elite: 1.35, nightmare: 1.75 }[m.opts.difficulty] || 1;
+    const bonus = outcome === 'win' ? 600 : outcome === 'draw' ? 350 : 200;
+    const gained = Math.round((me.score + bonus) * skill);
+    const career = store.career;
+    const before = career.xp;
+    career.xp += gained;
+    career.kills += me.kills;
+    career.deaths += me.deaths;
+    career.matches++;
+    career.headshots += this.stats.headshots;
+    career.bestStreak = Math.max(career.bestStreak, this.stats.bestStreak);
+    career[outcome === 'win' ? 'wins' : outcome === 'loss' ? 'losses' : 'draws']++;
+    save();
+    this.state = 'ended';
+    this.input.active = false;
+    this.input.clear();
+    this.audio.say(outcome === 'win' ? 'Victory' : outcome === 'loss' ? 'Defeat' : 'Draw');
+    this.audio.play(outcome === 'loss' ? 'lost' : 'streak');
+    this.hud.banner(outcome === 'win' ? 'Victory' : outcome === 'loss' ? 'Defeat' : 'Draw', '', outcome === 'loss' ? 'foe' : 'ally', 3);
+    const result = {
+      outcome, gained, before, after: career.xp,
+      lines: [`${me.kills} kills`, `${me.deaths} deaths`, `${this.stats.headshots} headshots`, `×${skill} difficulty bonus`],
+    };
+    clearTimeout(this.endTimer);
+    this.endTimer = setTimeout(() => {
+      if (this.state !== 'ended' || this.match !== m) return;
+      if (document.pointerLockElement) document.exitPointerLock();
+      this.hud.show(false);
+      this.menu.end(m, result);
+    }, 2200);
+  }
+
+  step() {
+    const m = this.match;
+    const me = this.me;
+    for (let i = 0; i < m.soldiers.length; i++) {
+      const p = m.soldiers[i].pos;
+      const q = this.prevPos[i];
+      q.x = p.x;
+      q.y = p.y;
+      q.z = p.z;
+    }
+    if (me) {
+      const cmd = this.bot ? this.bot.think(STEP) : this.input.command(me);
+      if (this.bot) {
+        this.input.yaw = cmd.yaw;
+        this.input.pitch = cmd.pitch;
+      }
+      m.step(STEP, cmd);
+      this.input.consume();
+      // Recoil climb the player has to pull down.
+      if (me.kickView) {
+        this.input.pitch = clamp(this.input.pitch + me.kickView, -1.5, 1.5);
+        me.kickView = 0;
+      }
+    } else {
+      m.step(STEP);
+    }
+    this.handle(m.takeEvents());
+  }
+
+  updateCamera(dt, alpha) {
+    const m = this.match;
+    const me = this.me;
+    const cam = this.camera;
+    let fov = this.baseFov();
+    if (!me) {
+      // Slow orbit for the menu.
+      const t = this.clock * 0.05;
+      const r = Math.max(m.map.halfW, m.map.halfD) * 0.86;
+      cam.position.set(Math.sin(t) * r * 0.9, 12.5, Math.cos(t) * r);
+      cam.lookAt(0, 0.5, 0);
+      fov = 55;
+      this.viewer = null;
+    } else {
+      const spectating = !me.alive && !m.mode.respawn;
+      if (spectating && (!this.spectate || !this.spectate.alive)) {
+        this.spectate = null;
+        if (me.diedAt !== undefined && m.time - me.diedAt > 2) this.nextSpectate();
+      }
+      const viewer = me.alive || !this.spectate ? me : this.spectate;
+      this.viewer = viewer;
+      const p = viewer.pos;
+      const q = this.prevPos[viewer.id];
+      const x = lerp(q.x, p.x, alpha);
+      const y = lerp(q.y, p.y, alpha);
+      const z = lerp(q.z, p.z, alpha);
+      if (viewer.alive) {
+        this.eyeY = damp(this.eyeY, viewer.height - 0.18, 16, dt);
+        cam.position.set(x, y + this.eyeY, z);
+        const own = viewer === me;
+        const yaw = own ? this.input.yaw : viewer.yaw;
+        const pitch = own ? this.input.pitch : viewer.pitch;
+        cam.rotation.set(
+          clamp(pitch + viewer.punchPitch, -1.55, 1.55),
+          yaw + viewer.punchYaw,
+          viewer.sliding > 0 ? 0.045 : 0,
+        );
+        if (viewer.adsT > 0) fov = lerp(fov, Math.min(fov, viewer.weapon.def.adsFov), viewer.adsT * viewer.adsT * (3 - 2 * viewer.adsT));
+        if (viewer.sprinting) fov += 5;
+        if (viewer.sliding > 0) fov += 7;
+      } else {
+        // Fall and turn to face whoever did it.
+        const d = this.deathInfo;
+        if (d) d.t += dt;
+        this.eyeY = damp(this.eyeY, 0.35, 5, dt);
+        cam.position.set(x, y + this.eyeY, z);
+        if (d?.killer) {
+          const want = anglesTo(cam.position, d.killer.eye());
+          const yaw = cam.rotation.y + wrapAngle(want.yaw - cam.rotation.y) * Math.min(1, dt * 5);
+          cam.rotation.set(damp(cam.rotation.x, want.pitch, 5, dt), yaw, damp(cam.rotation.z, 0.22, 4, dt));
+        }
+      }
+    }
+    if (this.shake > 0.001) {
+      this.shake = damp(this.shake, 0, 6, dt);
+      cam.rotation.x += (Math.random() - 0.5) * this.shake * 0.05;
+      cam.rotation.y += (Math.random() - 0.5) * this.shake * 0.05;
+    }
+    if (Math.abs(cam.fov - fov) > 0.01) {
+      cam.fov = damp(cam.fov, fov, 22, dt);
+      cam.updateProjectionMatrix();
+    }
+    cam.updateMatrixWorld();
+    const base = this.baseFov();
+    this.input.sensScale = me && me.adsT > 0.5
+      ? (Math.tan((cam.fov * Math.PI) / 360) / Math.tan((base * Math.PI) / 360)) * store.settings.adsSensitivity
+      : 1;
+    // Gamepad players get gentle slowdown over targets.
+    if (me && this.input.usingPad && this.hud.enemyUnderCrosshair(m, me)) this.input.sensScale *= 0.55;
+  }
+
+  updateModels(dt, alpha) {
+    const m = this.match;
+    for (let i = 0; i < m.soldiers.length; i++) {
+      const s = m.soldiers[i];
+      const model = this.models[i];
+      model.root.visible = s.alive && s !== this.viewer;
+      if (!s.alive) continue;
+      const q = this.prevPos[i];
+      model.update(s, { x: lerp(q.x, s.pos.x, alpha), y: lerp(q.y, s.pos.y, alpha), z: lerp(q.z, s.pos.z, alpha) }, dt);
+    }
+    this.corpses = this.corpses.filter((c) => {
+      const keep = c.update(dt);
+      if (!keep) this.scene.remove(c.group);
+      return keep;
+    });
+  }
+
+  frame(now) {
+    requestAnimationFrame((t) => this.frame(t));
+    const dt = Math.min(0.1, Math.max(0, (now - this.last) / 1000));
+    this.last = now;
+    this.frames++;
+    this.fpsT += dt;
+    if (this.fpsT >= 0.5) {
+      this.fps = Math.round(this.frames / this.fpsT);
+      this.frames = 0;
+      this.fpsT = 0;
+    }
+    this.tick(dt);
+    this.render();
+  }
+
+  tick(dt) {
+    const m = this.match;
+    this.input.pollPad(dt);
+    const running = this.state !== 'paused';
+    if (running) {
+      this.clock += dt;
+      this.acc += dt;
+      let n = 0;
+      while (this.acc >= STEP && n++ < 6) {
+        this.step();
+        this.acc -= STEP;
+      }
+      if (n >= 6) this.acc = 0;
+      // The menu backdrop restarts if its match ever finishes.
+      if (this.state === 'menu' && m.over) this.startAttract();
+    }
+    const alpha = clamp(this.acc / STEP, 0, 1);
+    const fdt = running ? dt : 0;
+    this.updateCamera(fdt, alpha);
+    this.updateModels(fdt, alpha);
+
+    const match = this.match;
+    const me = this.me;
+    this.level.update(this.clock);
+    this.effects.syncSmokes(match.smokes, fdt);
+    this.effects.syncGrenades(match.projectiles, fdt);
+    this.effects.syncZones(match.mode.zones, me?.team ?? 0, this.clock);
+    this.effects.syncBarrages(match.barrages);
+    this.effects.update(fdt, this.camera.position);
+
+    const look = this.input.takeLook();
+    this.showGun = !!me && me.alive && this.state !== 'ended';
+    if (this.showGun) this.viewmodel.update(me, fdt, look);
+
+    if (!me) return;
+    this.audio.setListener(this.camera.position, this.camera.rotation.y, this.camera.rotation.x);
+    if (this.countdown > 0 && this.state === 'playing') {
+      const before = Math.ceil(match.freeze);
+      this.countdown -= dt;
+      if (match.freeze > 0 && match.freeze < 3 && before !== this.lastCount) {
+        this.lastCount = before;
+        this.hud.banner(String(before), 'Get ready', '', 0.9);
+        this.audio.play('beep');
+      }
+    }
+    if (!me.alive && this.deathInfo) {
+      this.hud.deathTimer(
+        match.mode.respawn
+          ? `Respawning in ${Math.max(0, me.respawnT).toFixed(1)}`
+          : this.spectate ? `Spectating ${this.spectate.name} · click to switch` : 'Out until next round',
+      );
+    }
+    this.hud.scoreboard(match, this.input.active && this.input.keys.has('Tab'));
+    this.hud.update(fdt, {
+      match, me, camera: this.camera, yaw: this.camera.rotation.y, order: match.order, fps: this.fps,
+      audio: this.audio, spectating: this.viewer !== me ? this.viewer : null,
+      viewScoped: me.alive && this.viewmodel.scoped && this.showGun,
+    });
+  }
+
+  render() {
+    const r = this.renderer;
+    if (this.composer) this.composer.render();
+    else {
+      r.setRenderTarget(null);
+      r.clear();
+      r.render(this.scene, this.camera);
+    }
+    if (this.showGun) {
+      r.clearDepth();
+      r.render(this.viewmodel.scene, this.viewmodel.camera);
+    }
+  }
+}
+
+function boot() {
+  try {
+    const game = new Game();
+    // Handle for automated tests and for poking around in the console.
+    window.renfille = game;
+    if (params.has('autostart')) {
+      game.noLock = true;
+      game.start();
+    }
+  } catch (err) {
+    console.error(err);
+    const el = document.getElementById('loading');
+    el.hidden = false;
+    el.innerHTML = '<b>Renfille could not start.</b><span>It needs a browser with WebGL 2. Try the latest Chrome, Edge, Firefox or Safari.</span>';
+  }
+}
+
+boot();
