@@ -1149,6 +1149,8 @@ class Game {
   render() {
     const r = this.renderer;
     const overlay = this.showGun ? this.viewmodel.scene : null;
+    const q = this.quality();
+    this.level?.mirrors.render(r, this.scene, this.camera, q === 'ultra' ? 0.75 : q === 'high' ? 0.5 : 0);
     if (this.post) {
       const me = this.me;
       const low = me && me.alive ? clamp((45 - me.hp) / 45, 0, 1) : 0;

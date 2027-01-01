@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { landscapeGeometry, groundMaterial, mergedRocks } from './landscape.js';
+import { Mirrors } from './mirrors.js';
 import { material, textSprite, softSprite, wearMap } from './textures.js';
 import { makeRng } from '../core/math.js';
 import { mergeByMaterial } from './merge.js';
@@ -139,20 +140,6 @@ const DECOR = {
   },
   stripe(d, root) {
     mesh(box(d.w, 0.012, d.d), plain('#c9a441', { roughness: 0.7 }), d.x, d.y, d.z, root, false);
-  },
-  puddle(d, root) {
-    const m = mesh(new THREE.CircleGeometry(d.r, 20), new THREE.MeshStandardMaterial({
-      color: '#141a22', roughness: 0.06, metalness: 0.85, transparent: true, opacity: 0.72,
-    }), d.x, d.y + Math.abs(d.x % 1) * 0.004, d.z, root, false);
-    m.rotation.x = -Math.PI / 2;
-    m.scale.y = 0.65;
-  },
-  water(d, root, anim) {
-    const mat = new THREE.MeshStandardMaterial({ color: '#2a7f93', roughness: 0.05, metalness: 0.6, transparent: true, opacity: 0.85 });
-    const m = mesh(new THREE.CircleGeometry(d.r, 32), mat, d.x, d.y, d.z, root, false);
-    m.rotation.x = -Math.PI / 2;
-    m.userData.keep = true;
-    anim.push((t) => (m.position.y = d.y + Math.sin(t * 1.7) * 0.012));
   },
   finial(d, root) {
     mesh(new THREE.SphereGeometry(0.42, 16, 12), plain('#c9a441', { metalness: 0.8, roughness: 0.3 }), d.x, d.y + 0.35, d.z, root);
@@ -452,6 +439,10 @@ export function buildLevel(map, renderer, photo = null) {
   const decor = new THREE.Group();
   for (const d of map.decor) DECOR[d.type]?.(d, decor, anim);
   root.add(mergeByMaterial(decor));
+  // Puddles, wet streets, ice and water.
+  const mirrors = new Mirrors(map, map.decor, theme);
+  root.add(mirrors.group);
+  anim.push((t) => mirrors.update(t));
   backdrop(map, root);
 
   // A photographed sky lights the level itself; otherwise one is painted.
@@ -512,12 +503,14 @@ export function buildLevel(map, renderer, photo = null) {
     backgroundIntensity: photo ? photo.intensity : 1,
     rotation,
     sunDir,
+    mirrors,
     update(t, dt = 0, eye = null) {
       for (const fn of anim) fn(t);
       if (eye) weather.update(dt, t, eye);
     },
     dispose() {
       env.dispose();
+      mirrors.dispose();
       root.traverse((o) => {
         o.geometry?.dispose();
       });
