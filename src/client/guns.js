@@ -28,17 +28,20 @@ function part(group, geo, material, x, y, z, rx = 0, ry = 0, rz = 0) {
   group.add(m);
   return m;
 }
+// Set while building the lighter models that other soldiers carry.
+let lite = false;
+
 const box = (g, w, h, d, material, x, y, z, rx, ry, rz) =>
-  part(g, new RoundedBoxGeometry(w, h, d, 3, Math.min(w, h, d) * 0.22), material, x, y, z, rx, ry, rz);
+  part(g, new RoundedBoxGeometry(w, h, d, lite ? 1 : 3, Math.min(w, h, d) * 0.22), material, x, y, z, rx, ry, rz);
 const tube = (g, r, len, material, x, y, z, seg = 40) =>
-  part(g, new THREE.CylinderGeometry(r, r, len, seg), material, x, y, z, Math.PI / 2);
+  part(g, new THREE.CylinderGeometry(r, r, len, lite ? 10 : seg), material, x, y, z, Math.PI / 2);
 
 // A part cut from its side view: points are [z, y], given a width and a bevel.
 function plate(g, points, width, material, x = 0, bevel = 0.0045) {
   const shape = new THREE.Shape(points.map(([z, y]) => new THREE.Vector2(z, y)));
   const b = Math.min(bevel, width * 0.3);
   const depth = width - b * 2;
-  const geo = new THREE.ExtrudeGeometry(shape, { depth, bevelThickness: b, bevelSize: b, bevelOffset: -b, bevelSegments: 4, curveSegments: 12 });
+  const geo = new THREE.ExtrudeGeometry(shape, { depth, bevelThickness: b, bevelSize: b, bevelOffset: -b, bevelSegments: lite ? 1 : 4, curveSegments: lite ? 4 : 12 });
   geo.rotateY(-Math.PI / 2);
   geo.translate(depth / 2, 0, 0);
   const smooth = toCreasedNormals(geo, 0.7);
@@ -49,11 +52,13 @@ function plate(g, points, width, material, x = 0, bevel = 0.0045) {
 // An accessory rail: a spine with its row of cross slots.
 function rail(g, from, to, y, material = DARK()) {
   box(g, 0.022, 0.006, to - from, material, 0, y - 0.006, (from + to) / 2);
+  if (lite) return void box(g, 0.028, 0.006, to - from, material, 0, y, (from + to) / 2);
   for (let z = from + 0.006; z < to - 0.004; z += 0.0105) box(g, 0.03, 0.007, 0.0056, material, 0, y, z);
 }
 
 // A screw or pin head on both flanks.
 function pins(g, x, y, z, r = 0.0055) {
+  if (lite) return;
   for (const side of [-1, 1]) {
     part(g, new THREE.CylinderGeometry(r, r, 0.004, 20), STEEL(), side * x, y, z, 0, 0, Math.PI / 2);
     part(g, new THREE.CylinderGeometry(r * 0.45, r * 0.45, 0.0048, 6), DARK(), side * x, y, z, 0, 0, Math.PI / 2);
@@ -335,9 +340,13 @@ const templates = new Map();
 const MOVING = ['mag', 'pump', 'bolt', 'slide'];
 
 // Each variant is assembled once; copies share its geometry.
-export function buildGun(id, attach = {}) {
-  const key = id + JSON.stringify(attach);
-  if (!templates.has(key)) templates.set(key, assemble(id, attach));
+export function buildGun(id, attach = {}, light = false) {
+  const key = id + JSON.stringify(attach) + light;
+  if (!templates.has(key)) {
+    lite = light;
+    templates.set(key, assemble(id, attach));
+    lite = false;
+  }
   const { group, info } = templates.get(key);
   const g = group.clone(true);
   g.userData = { ...info };

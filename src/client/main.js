@@ -3,7 +3,7 @@ import { Match, loadLevel } from '../sim/match.js';
 import { MODES } from '../sim/modes.js';
 import { clamp, damp, lerp, wrapAngle, anglesTo, dist3 } from '../core/math.js';
 import { buildLevel } from './scene.js';
-import { SoldierModel, Corpse } from './characters.js';
+import { SoldierModel, setSoldierDetail, Corpse } from './characters.js';
 import { Viewmodel } from './viewmodel.js';
 import { Effects } from './effects.js';
 import { ParticleSim } from './particles.js';
@@ -358,6 +358,7 @@ class Game {
     this.post?.setLevel(this.level, match.map, this.effects.lights);
     this.makeParticles();
     for (const m of this.models) this.scene.remove(m.root);
+    setSoldierDetail(this.textureTier() !== '1k');
     for (const c of this.corpses) this.scene.remove(c.group);
     this.corpses = [];
     this.models = match.soldiers.map((s) => {

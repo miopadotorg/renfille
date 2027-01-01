@@ -282,7 +282,7 @@ export class Effects {
       let m = this.drops.get(key);
       if (!m) {
         m = new THREE.Group();
-        const gun = buildGun(d.weapon, d.attach);
+        const gun = buildGun(d.weapon, d.attach, true);
         gun.rotation.z = Math.PI / 2;
         gun.rotation.y = (d.id % 7) * 0.9;
         gun.position.y = 0.06;
