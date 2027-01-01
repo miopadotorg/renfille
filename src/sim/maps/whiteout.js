@@ -18,6 +18,7 @@ export function whiteout() {
       ground: 'snow',
       dust: '#eef3f8',
       horizon: 'mountains',
+      photoSky: 'overcast',
       snowfall: true,
     },
   });

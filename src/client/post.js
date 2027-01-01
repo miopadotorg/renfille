@@ -195,6 +195,11 @@ export class Post {
     this.sunBase = theme.night ? 0.45 : theme.snowfall ? 0.5 : 1;
   }
 
+  // The visible sun, when the sky is a photograph.
+  setSun(dir) {
+    this.sunDir.copy(dir).normalize();
+  }
+
   setSize() {
     this.renderer.getDrawingBufferSize(this.size);
     const w = this.size.x;

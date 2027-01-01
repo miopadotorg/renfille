@@ -21,7 +21,7 @@ const RESPAWN = 3.8;
 const DROP_LIFE = 20;
 
 const levelCache = new Map();
-function loadLevel(mapId, mapSeed) {
+export function loadLevel(mapId, mapSeed) {
   const key = mapId === 'random' ? `${mapId}:${mapSeed}` : mapId;
   if (!levelCache.has(key)) {
     const map = (MAPS[mapId] || MAPS.foundry)(mapSeed);

@@ -1,5 +1,5 @@
-// Bundles the game into one self-contained index.html that runs from disk or
-// from any static host.
+// Bundles the game into public/index.html, next to the photographed assets. The
+// page also runs on its own from disk, with painted textures instead.
 import { build } from 'esbuild';
 import { readFile, writeFile } from 'node:fs/promises';
 
@@ -23,6 +23,6 @@ const html = (await read('src/client/template.html'))
   .replace('/*CSS*/', () => css)
   .replace('/*BUNDLE*/', () => code);
 
-const out = process.argv[2] ? process.argv[2] : new URL('index.html', root);
+const out = process.argv[2] ? process.argv[2] : new URL('public/index.html', root);
 await writeFile(out, html);
 console.log(`built ${out} (${(html.length / 1024).toFixed(0)} KB)`);

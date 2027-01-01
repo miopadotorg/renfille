@@ -19,6 +19,7 @@ export function foundry() {
       ground: 'asphalt',
       dust: '#c9a58a',
       horizon: 'industry',
+      photoSky: 'dusk',
       particles: 'embers',
     },
   });

@@ -1,0 +1,11 @@
+{
+  // A static site: every file in public/ is served as it is.
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "renfille",
+  "compatibility_date": "2026-12-01",
+  "send_metrics": false,
+  "assets": { "directory": "./public" },
+  // Needs miopa.org to be a zone in the same Cloudflare account. Cloudflare
+  // creates the DNS record; delete this line to use the workers.dev address.
+  "routes": [{ "pattern": "renfilled.miopa.org", "custom_domain": true }]
+}

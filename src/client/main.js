@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { Match } from '../sim/match.js';
+import { Match, loadLevel } from '../sim/match.js';
 import { MODES } from '../sim/modes.js';
 import { clamp, damp, lerp, wrapAngle, anglesTo, dist3 } from '../core/math.js';
 import { buildLevel } from './scene.js';
@@ -16,6 +16,7 @@ import { Chatter } from './chatter.js';
 import { TouchControls, isTouchDevice } from './touch.js';
 import { Post } from './post.js';
 import { Showcase } from './showcase.js';
+import { AssetStore } from './assets.js';
 import { weaponName } from './hud.js';
 
 const STEP = 1 / 60;
@@ -43,6 +44,7 @@ class Game {
     this.viewmodel = new Viewmodel();
     this.recorder = new Recorder();
     this.showcase = new Showcase();
+    this.assets = new AssetStore();
     this.self = null;
     this.chatter = new Chatter();
     this.replay = null;
@@ -64,7 +66,7 @@ class Game {
     this.motion = { x: 0, y: 0, yaw: 0, pitch: 0 };
 
     this.menu = new Menu({
-      start: () => this.start(),
+      start: () => this.deploy(),
       resume: () => this.resume(),
       quit: () => this.toMenu(),
       previewMap: () => this.startAttract(),
@@ -124,6 +126,7 @@ class Game {
     document.getElementById('loading').hidden = true;
     this.last = performance.now();
     requestAnimationFrame((t) => this.frame(t));
+    this.assets.init().then(() => this.dressBackdrop());
   }
 
   enableTouch() {
@@ -196,7 +199,10 @@ class Game {
       }
       this.post?.dispose();
       this.post = q === 'low' ? null : new Post(this.renderer, q);
-      if (this.post && this.match) this.post.setTheme(this.match.map.theme);
+      if (this.post && this.match) {
+        this.post.setTheme(this.match.map.theme);
+        if (this.level) this.post.setSun(this.level.sunDir);
+      }
     }
     this.resize();
   }
@@ -238,6 +244,51 @@ class Game {
     return (2 * Math.atan(Math.tan((store.settings.fov * Math.PI) / 360) * (9 / 16)) * 180) / Math.PI;
   }
 
+  // Texture size for the current settings.
+  textureTier() {
+    const q = this.quality();
+    if (this.touch || q === 'low' || q === 'medium') return '1k';
+    return store.settings.quality === 'ultra' ? '4k' : '2k';
+  }
+
+  // Fetches the photographed assets for a map, with a progress bar.
+  async download(map, label) {
+    const tier = this.textureTier();
+    if (!this.assets.available || this.assets.ready(map, tier)) return;
+    const panel = document.getElementById('download');
+    panel.hidden = false;
+    panel.querySelector('b').textContent = label;
+    await this.assets.load(map, tier, (done, total) => {
+      panel.querySelector('i').style.width = `${total ? (done / total) * 100 : 0}%`;
+      panel.querySelector('span').textContent = `${(done / 1e6).toFixed(0)} / ${(total / 1e6).toFixed(0)} MB`;
+    });
+    panel.hidden = true;
+  }
+
+  // Deploy from the menu: fetch the map first, then start.
+  async deploy() {
+    if (this.deploying) return;
+    this.deploying = true;
+    this.audio.unlock();
+    const c = store.choice;
+    const { map } = loadLevel(c.map, c.mapSeed);
+    try {
+      await this.download(map, `Loading ${map.name}`);
+    } finally {
+      this.deploying = false;
+    }
+    this.start();
+  }
+
+  // Swaps the menu backdrop to photographed surfaces once they have arrived.
+  async dressBackdrop() {
+    if (this.state !== 'menu' || !this.assets.available) return;
+    const match = this.match;
+    await this.download(match.map, 'Loading');
+    if (this.state !== 'menu' || this.match !== match || !this.assets.ready(match.map, this.textureTier())) return;
+    this.load(match);
+  }
+
   // Builds the shader programs now instead of on the first frame that needs them.
   precompile() {
     this.renderer.setRenderTarget(this.post?.world ?? null);
@@ -253,7 +304,10 @@ class Game {
     this.pending = null;
     this.lastKill = null;
     this.result = null;
-    const sameMap = this.mapId === match.map.id;
+    const tier = this.textureTier();
+    const photo = this.assets.ready(match.map, tier);
+    const look = photo ? `${match.map.id}:${tier}` : match.map.id;
+    const sameMap = this.mapId === look;
     this.match = match;
     if (!sameMap) {
       if (this.level) {
@@ -261,16 +315,23 @@ class Game {
         this.level.dispose();
         this.level.sun.shadow.map?.dispose();
       }
-      this.level = buildLevel(match.map, this.renderer);
+      this.assets.apply(photo ? match.map : null, tier);
+      this.level = buildLevel(match.map, this.renderer, photo ? this.assets.sky(match.map.theme) : null);
       this.scene.add(this.level.root);
       this.scene.fog = this.level.fog;
       this.scene.environment = this.level.environment;
       this.scene.environmentIntensity = this.level.environmentIntensity;
+      this.scene.background = this.level.background;
+      this.scene.backgroundIntensity = this.level.backgroundIntensity;
+      this.scene.backgroundRotation.set(0, this.level.rotation, 0);
+      this.scene.environmentRotation.set(0, this.level.rotation, 0);
       this.showcase.scene.environment = this.level.environment;
       this.viewmodel.scene.environment = this.level.environment;
       this.viewmodel.scene.environmentIntensity = this.level.environmentIntensity;
       this.post?.setTheme(match.map.theme);
-      this.mapId = match.map.id;
+      this.post?.setSun(this.level.sunDir);
+      this.mapId = look;
+      if (photo) this.assets.release(match.map, tier);
       this.viewmodel.setTheme(match.map.theme);
       this.level.sun.castShadow = this.quality() !== 'low';
       this.level.sun.shadow.mapSize.setScalar(this.quality() === 'ultra' ? 4096 : 2048);
@@ -303,6 +364,7 @@ class Game {
     for (let i = 0; i < 400; i++) this.match.step(STEP);
     this.match.takeEvents();
     this.prevPos = this.match.soldiers.map((s) => ({ ...s.pos }));
+    this.dressBackdrop();
   }
 
   lock() {

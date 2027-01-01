@@ -372,7 +372,7 @@ function backdrop(map, root) {
   }
 }
 
-export function buildLevel(map, renderer) {
+export function buildLevel(map, renderer, photo = null) {
   const root = new THREE.Group();
   const anim = [];
   const theme = map.theme;
@@ -433,16 +433,35 @@ export function buildLevel(map, renderer) {
   root.add(mergeByMaterial(decor));
   backdrop(map, root);
 
-  const sky = skyDome(theme);
-  root.add(sky);
-  anim.push((t) => (sky.material.uniforms.time.value = t));
-
-  // The environment map carries part of the ambient light.
-  const env = environmentFrom(renderer, theme, sky);
-  const hemi = new THREE.HemisphereLight(theme.ambient.sky, theme.ambient.ground, theme.ambient.intensity * 0.68);
+  // A photographed sky lights the level itself; otherwise one is painted.
+  let env;
+  const sunDir = new THREE.Vector3(...theme.sun.dir).normalize();
+  const lightDir = sunDir.clone();
+  let rotation = 0;
+  if (photo) {
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    env = pmrem.fromEquirectangular(photo.texture);
+    pmrem.dispose();
+    if (photo.sun) {
+      // Turn the sky so its sun rises where this level's shadows expect it.
+      const azimuth = Math.atan2(sunDir.z, sunDir.x);
+      rotation = photo.sun.azimuth - azimuth;
+      const at = (elevation) => new THREE.Vector3(Math.cos(elevation) * Math.cos(azimuth), Math.sin(elevation), Math.cos(elevation) * Math.sin(azimuth));
+      sunDir.copy(at(photo.sun.elevation));
+      // A setting sun would put the whole arena in shadow, so the light sits higher.
+      lightDir.copy(at(Math.max(0.5, photo.sun.elevation)));
+    }
+  } else {
+    const sky = skyDome(theme);
+    root.add(sky);
+    anim.push((t) => (sky.material.uniforms.time.value = t));
+    // The environment map carries part of the ambient light.
+    env = environmentFrom(renderer, theme, sky);
+  }
+  const hemi = new THREE.HemisphereLight(theme.ambient.sky, theme.ambient.ground, theme.ambient.intensity * (photo ? 0.34 : 0.68));
   root.add(hemi);
   const sun = new THREE.DirectionalLight(theme.sun.color, theme.sun.intensity);
-  sun.position.set(...theme.sun.dir).normalize().multiplyScalar(70);
+  sun.position.copy(lightDir).multiplyScalar(70);
   sun.castShadow = true;
   const reach = Math.max(map.halfW, map.halfD) * 1.25;
   Object.assign(sun.shadow.camera, { left: -reach, right: reach, top: reach, bottom: -reach, near: 10, far: 160 });
@@ -465,9 +484,13 @@ export function buildLevel(map, renderer) {
   return {
     root,
     sun,
-    fog: new THREE.Fog(theme.fog, theme.fogNear, theme.fogFar),
+    fog: new THREE.Fog(photo ? photo.haze : theme.fog, theme.fogNear, theme.fogFar),
     environment: env.texture,
-    environmentIntensity: theme.night ? 0.9 : theme.snowfall ? 0.38 : 0.5,
+    environmentIntensity: photo ? photo.ambient : theme.night ? 0.9 : theme.snowfall ? 0.38 : 0.5,
+    background: photo ? photo.texture : null,
+    backgroundIntensity: photo ? photo.intensity : 1,
+    rotation,
+    sunDir,
     update(t, dt = 0, eye = null) {
       for (const fn of anim) fn(t);
       if (eye) weather.update(dt, t, eye);
