@@ -12,6 +12,7 @@ export class Effects {
   constructor(scene, theme, map) {
     this.scene = scene;
     this.theme = theme;
+    this.ground = map.terrain ? (x, z) => map.terrain.heightAt(x, z) : () => 0;
     this.root = new THREE.Group();
     scene.add(this.root);
 
@@ -181,7 +182,7 @@ export class Effects {
       const v = rand(2, 11);
       this.particle(at.x, at.y + 0.1, at.z, Math.cos(a) * v, rand(1, 9), Math.sin(a) * v, i % 3 ? '#2d2824' : '#ffb03a', rand(0.03, 0.09), rand(0.5, 1.4));
     }
-    this.decal({ x: at.x, y: Math.max(0.01, at.y - 0.14), z: at.z }, { x: 0, y: 1, z: 0 });
+    this.decal({ x: at.x, y: Math.max(this.ground(at.x, at.z) + 0.01, at.y - 0.14), z: at.z }, { x: 0, y: 1, z: 0 });
   }
 
   flashbang(at) {
@@ -335,8 +336,9 @@ export class Effects {
       p.x += p.vx * dt;
       p.y += p.vy * dt;
       p.z += p.vz * dt;
-      if (p.bounce && p.y < 0.012) {
-        p.y = 0.012;
+      const floor = this.ground(p.x, p.z) + 0.012;
+      if (p.bounce && p.y < floor) {
+        p.y = floor;
         p.vy *= -0.3;
         p.vx *= 0.5;
         p.vz *= 0.5;

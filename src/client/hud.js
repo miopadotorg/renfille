@@ -83,9 +83,19 @@ export class Hud {
     const g = c.getContext('2d');
     g.fillStyle = 'rgba(20,28,36,0.85)';
     g.fillRect(0, 0, c.width, c.height);
+    if (map.terrain) {
+      for (let x = -map.halfW; x < map.halfW; x++) {
+        for (let z = -map.halfD; z < map.halfD; z++) {
+          g.fillStyle = `rgba(150,170,185,${Math.min(0.3, map.terrain.heightAt(x + 0.5, z + 0.5) * 0.07)})`;
+          g.fillRect((x + map.halfW) * s, (z + map.halfD) * s, s, s);
+        }
+      }
+    }
     for (const b of [...map.boxes].sort((p, q) => p.y1 - q.y1)) {
-      const tall = b.y1 > 1.5;
-      g.fillStyle = b.y0 > 2 ? 'rgba(130,150,165,0.25)' : tall ? '#9fb0bd' : '#5d6e7c';
+      if (b.hidden) continue;
+      const base = map.terrain ? map.terrain.heightAt((b.x0 + b.x1) / 2, (b.z0 + b.z1) / 2) : 0;
+      const tall = b.y1 - base > 1.5;
+      g.fillStyle = b.y0 - base > 2 ? 'rgba(130,150,165,0.25)' : tall ? '#9fb0bd' : '#5d6e7c';
       g.fillRect((b.x0 + map.halfW) * s, (b.z0 + map.halfD) * s, (b.x1 - b.x0) * s, (b.z1 - b.z0) * s);
     }
     this.mapImage = c;

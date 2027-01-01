@@ -2,6 +2,7 @@
 // lights, props and the distant backdrop.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { landscapeGeometry, groundMaterial, mergedRocks } from './landscape.js';
 import { material, textSprite, softSprite, wearMap } from './textures.js';
 import { makeRng } from '../core/math.js';
 import { mergeByMaterial } from './merge.js';
@@ -362,13 +363,6 @@ function backdrop(map, root) {
         add(new THREE.ConeGeometry(1.4, 2.6, 8), '#8e5a44', x * 1.05, h + 10.3, z * 1.05);
       }
     });
-  } else {
-    ring(22, 105, (x, z) => {
-      const h = rng.range(22, 55);
-      const r = h * rng.range(0.8, 1.2);
-      add(new THREE.ConeGeometry(r, h, 6), '#7689a3', x, h / 2 - 2, z);
-      add(new THREE.ConeGeometry(r * 0.4, h * 0.4, 6), '#f1f5fa', x, h * 0.8 - 1.9, z);
-    });
   }
 }
 
@@ -379,7 +373,14 @@ export function buildLevel(map, renderer, photo = null) {
 
   // Merge level boxes by material.
   const groups = new Map();
+  const boulders = [];
   for (const b of map.boxes) {
+    // The arena edge of open maps is drawn as part of the landscape.
+    if (b.hidden) continue;
+    if (b.shape === 'rock') {
+      boulders.push(b);
+      continue;
+    }
     const info = material(b.mat);
     const geo = b.shape === 'cylinder'
       ? cylinderGeometry(b, info.scale)
@@ -410,9 +411,29 @@ export function buildLevel(map, renderer, photo = null) {
   const uv = geo.attributes.uv;
   for (let i = 0; i < uv.count; i++) uv.setXY(i, (uv.getX(i) * gw) / ground.scale, (uv.getY(i) * gw) / ground.scale);
   geo.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(uv.count * 3).fill(1), 3));
-  const floor = new THREE.Mesh(geo, groundMat);
-  floor.receiveShadow = true;
-  root.add(floor);
+  // Hills and mountains replace or surround the flat floor.
+  const natural = map.terrain || theme.horizon === 'mountains';
+  if (!map.terrain) {
+    const floor = new THREE.Mesh(geo, groundMat);
+    floor.receiveShadow = true;
+    root.add(floor);
+  } else {
+    geo.dispose();
+  }
+  if (natural) {
+    const earth = groundMaterial(theme.ground, theme.cliff || 'rock', theme.ground === 'snow');
+    const land = new THREE.Mesh(landscapeGeometry(map), earth);
+    land.receiveShadow = true;
+    land.castShadow = !!map.terrain;
+    root.add(land);
+    const stones = mergedRocks(boulders, map.seed || 1);
+    if (stones) {
+      const m = new THREE.Mesh(stones, earth);
+      m.castShadow = true;
+      m.receiveShadow = true;
+      root.add(m);
+    }
+  }
 
   // Soft contact shadows where things meet the floor.
   const contact = new THREE.MeshBasicMaterial({
@@ -420,7 +441,7 @@ export function buildLevel(map, renderer, photo = null) {
   });
   const blobs = [];
   for (const b of map.boxes) {
-    if (b.y0 > 0.05 || b.x1 - b.x0 > 12 || b.z1 - b.z0 > 12) continue;
+    if (map.terrain || b.y0 > 0.05 || b.x1 - b.x0 > 12 || b.z1 - b.z0 > 12) continue;
     const g = new THREE.PlaneGeometry((b.x1 - b.x0) * 1.5 + 0.5, (b.z1 - b.z0) * 1.5 + 0.5);
     g.rotateX(-Math.PI / 2);
     g.translate((b.x0 + b.x1) / 2, 0.006 + blobs.length * 0.00004, (b.z0 + b.z1) / 2);

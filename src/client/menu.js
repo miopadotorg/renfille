@@ -1,6 +1,6 @@
 // Main menu, pause and end-of-match screens.
 import { MODES } from '../sim/modes.js';
-import { MAP_LIST, MAPS } from '../sim/maps/index.js';
+import { MAP_LIST, MAPS, SEEDED } from '../sim/maps/index.js';
 import { WEAPONS, PRIMARIES, TACTICALS, ATTACHMENTS, PERKS, fitWeapon } from '../sim/weapons.js';
 import { SKILLS } from '../sim/bot.js';
 import { store, save, levelInfo, DEFAULT_SETTINGS } from './storage.js';
@@ -15,11 +15,23 @@ function thumbnail(id, seed) {
   c.width = map.halfD * 2 * s;
   c.height = map.halfW * 2 * s;
   const g = c.getContext('2d');
-  const base = { industry: '#3a3038', town: '#8d7a55', mountains: '#b9c6d4', city: '#262a48' }[map.theme.horizon];
+  const base = { industry: '#3a3038', town: '#8d7a55', mountains: '#b9c6d4', city: '#262a48', hills: { sand: '#b39a68', snow: '#b9c6d4', grass: '#6f7a4e' }[map.theme.ground] }[map.theme.horizon];
   g.fillStyle = base;
   g.fillRect(0, 0, c.width, c.height);
+  if (map.terrain) {
+    // Higher ground is drawn lighter.
+    for (let x = -map.halfW; x < map.halfW; x++) {
+      for (let z = -map.halfD; z < map.halfD; z++) {
+        const h = map.terrain.heightAt(x + 0.5, z + 0.5);
+        g.fillStyle = `rgba(255,250,235,${Math.min(0.6, h * 0.13)})`;
+        g.fillRect((z + map.halfD) * s, (x + map.halfW) * s, s, s);
+      }
+    }
+  }
   for (const b of [...map.boxes].sort((p, q) => p.y1 - q.y1)) {
-    g.fillStyle = `rgba(10,14,22,${Math.min(0.85, 0.25 + b.y1 * 0.18)})`;
+    if (b.hidden) continue;
+    const height = b.y1 - (map.terrain ? map.terrain.heightAt((b.x0 + b.x1) / 2, (b.z0 + b.z1) / 2) : 0);
+    g.fillStyle = `rgba(10,14,22,${Math.min(0.85, 0.25 + height * 0.18)})`;
     g.fillRect((b.z0 + map.halfD) * s, (b.x0 + map.halfW) * s, (b.z1 - b.z0) * s, (b.x1 - b.x0) * s);
   }
   return c.toDataURL();
@@ -58,7 +70,7 @@ export class Menu {
   constructor(actions) {
     this.actions = actions;
     this.tab = 'play';
-    this.thumbs = Object.fromEntries(MAP_LIST.filter((m) => m.id !== 'random').map((m) => [m.id, thumbnail(m.id)]));
+    this.thumbs = Object.fromEntries(MAP_LIST.filter((m) => !SEEDED.has(m.id)).map((m) => [m.id, thumbnail(m.id)]));
     this.arenas = new Map();
     document.addEventListener('click', (e) => this.click(e));
     document.addEventListener('input', (e) => this.input(e));
@@ -66,16 +78,17 @@ export class Menu {
   }
 
   // The generated arena for the current seed.
-  arena() {
+  arena(id) {
     const seed = store.choice.mapSeed;
-    if (!this.arenas.has(seed)) {
-      this.arenas.set(seed, { name: MAPS.random(seed).name, thumb: thumbnail('random', seed) });
+    const key = `${id}:${seed}`;
+    if (!this.arenas.has(key)) {
+      this.arenas.set(key, { name: MAPS[id](seed).name, thumb: thumbnail(id, seed) });
     }
-    return this.arenas.get(seed);
+    return this.arenas.get(key);
   }
 
   mapName() {
-    return store.choice.map === 'random' ? this.arena().name : MAP_LIST.find((m) => m.id === store.choice.map).name;
+    return SEEDED.has(store.choice.map) ? this.arena(store.choice.map).name : MAP_LIST.find((m) => m.id === store.choice.map).name;
   }
 
   setSeed(seed) {
@@ -173,9 +186,9 @@ export class Menu {
   playHtml() {
     const c = store.choice;
     const modes = MODES.map((m) => `<button class="card ${c.mode === m.id ? 'on' : ''}" data-do="choose" data-key="mode" data-value="${m.id}"><b>${m.name}</b><small>${m.desc}</small></button>`).join('');
-    const maps = MAP_LIST.map((m) => `<button class="card map ${c.map === m.id ? 'on' : ''}" data-do="choose" data-key="map" data-value="${m.id}"><img src="${m.id === 'random' ? this.arena().thumb : this.thumbs[m.id]}" alt=""><b>${m.name}</b><small>${m.desc}</small></button>`).join('');
-    const seedRow = c.map === 'random'
-      ? `<div class="seed"><b>${this.arena().name}</b><label>Seed <input type="number" data-seed value="${c.mapSeed}" min="0" max="999999"></label><button data-do="reroll">New arena</button></div>`
+    const maps = MAP_LIST.map((m) => `<button class="card map ${c.map === m.id ? 'on' : ''}" data-do="choose" data-key="map" data-value="${m.id}"><img src="${SEEDED.has(m.id) ? this.arena(m.id).thumb : this.thumbs[m.id]}" alt=""><b>${m.name}</b><small>${m.desc}</small></button>`).join('');
+    const seedRow = SEEDED.has(c.map)
+      ? `<div class="seed"><b>${this.arena(c.map).name}</b><label>Seed <input type="number" data-seed value="${c.mapSeed}" min="0" max="999999"></label><button data-do="reroll">New arena</button></div>`
       : '';
     const skills = Object.entries(SKILLS).map(([id, s]) => [id, s.label]);
     return `<h3>Mode</h3><div class="grid modes">${modes}</div>

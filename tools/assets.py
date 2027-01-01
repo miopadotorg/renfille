@@ -52,6 +52,10 @@ SURFACES = {
     'rust': ('th_rusty_metal_sheet', 'rusty_metal_sheet', 2048),
     'paintrust': ('th_rusty_metal_002', 'rusty_metal_02', 2048),
     'planks': ('th_weathered_planks', 'weathered_planks', 2048),
+    # Open ground for the Wildlands.
+    'rock': ('th_rock_boulder_dry', 'rock_boulder_dry', 4096),
+    'sand': (None, 'sand_01', 1024),
+    'grass': (None, 'aerial_grass_rock', 1024),
 }
 # Painted surfaces are stored grey and tinted by the game: key -> mean brightness.
 GREY = {'plaster': 205, 'container': 190, 'corrugated': 185}

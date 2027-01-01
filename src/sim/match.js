@@ -1,7 +1,7 @@
 // The match: owns the world and soldiers, resolves damage and advances time.
 // It has no DOM or rendering code so it can run headless in tests.
 import { makeRng, dist3, dist2D, wrapAngle, dirFromAngles } from '../core/math.js';
-import { MAPS } from './maps/index.js';
+import { MAPS, SEEDED } from './maps/index.js';
 import { World } from './world.js';
 import { NavGrid } from './nav.js';
 import { Soldier, emptyCmd } from './soldier.js';
@@ -22,10 +22,10 @@ const DROP_LIFE = 20;
 
 const levelCache = new Map();
 export function loadLevel(mapId, mapSeed) {
-  const key = mapId === 'random' ? `${mapId}:${mapSeed}` : mapId;
+  const key = SEEDED.has(mapId) ? `${mapId}:${mapSeed}` : mapId;
   if (!levelCache.has(key)) {
     const map = (MAPS[mapId] || MAPS.foundry)(mapSeed);
-    const world = new World(map.boxes, map.halfW, map.halfD);
+    const world = new World(map.boxes, map.halfW, map.halfD, map.terrain);
     // Only a few generated arenas are worth keeping around.
     if (levelCache.size > 8) levelCache.delete(levelCache.keys().next().value);
     levelCache.set(key, { map, world, nav: new NavGrid(world) });
@@ -571,19 +571,29 @@ export class Match {
           g.z += d.z * t;
           const speed = Math.hypot(g.vx, g.vy, g.vz);
           if (speed > 3) this.events.push({ type: 'bounce', at: { x: g.x, y: g.y, z: g.z } });
-          if (hit.nx) g.vx *= -0.4;
-          else g.vx *= 0.72;
-          if (hit.ny) g.vy = Math.abs(g.vy) < 2 ? 0 : g.vy * -0.4;
-          else g.vy *= 0.72;
-          if (hit.nz) g.vz *= -0.4;
-          else g.vz *= 0.72;
+          if (hit.terrain) {
+            // Bounce off the slope: reverse part of the speed into it.
+            const into = g.vx * hit.nx + g.vy * hit.ny + g.vz * hit.nz;
+            const back = into * (Math.abs(into) < 2 ? 1 : 1.4);
+            g.vx = (g.vx - hit.nx * back) * 0.74;
+            g.vy = (g.vy - hit.ny * back) * 0.74;
+            g.vz = (g.vz - hit.nz * back) * 0.74;
+          } else {
+            if (hit.nx) g.vx *= -0.4;
+            else g.vx *= 0.72;
+            if (hit.ny) g.vy = Math.abs(g.vy) < 2 ? 0 : g.vy * -0.4;
+            else g.vy *= 0.72;
+            if (hit.nz) g.vz *= -0.4;
+            else g.vz *= 0.72;
+          }
         } else {
           g.x += g.vx * dt;
           g.y += g.vy * dt;
           g.z += g.vz * dt;
         }
-        if (g.y < 0.08) {
-          g.y = 0.08;
+        const floor = this.world.groundAt(g.x, g.z) + 0.08;
+        if (g.y < floor) {
+          g.y = floor;
           g.vy = Math.abs(g.vy) * 0.3;
         }
       }

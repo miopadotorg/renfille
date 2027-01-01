@@ -44,9 +44,10 @@ export class NavGrid {
       for (let ix = 0; ix < this.cols; ix++) {
         const x = this.cellX(ix);
         const z = this.cellZ(iz);
-        const heights = [0];
+        const base = w.groundAt(x, z);
+        const heights = [base];
         w.forOverlaps(x - 0.01, -1, z - 0.01, x + 0.01, 30, z + 0.01, (b) => {
-          if (!b.noStand && b.y1 > 0.01 && b.y1 < 9) heights.push(b.y1);
+          if (!b.noStand && b.y1 > base + 0.01 && b.y1 < base + 9) heights.push(b.y1);
           return false;
         });
         heights.sort((a, b) => a - b);
@@ -138,7 +139,7 @@ export class NavGrid {
     let best = null;
     let bestCount = 0;
     for (let s = 0; s < nodes.length; s++) {
-      if (tried[s] || nodes[s].y > 0.01) continue;
+      if (tried[s] || nodes[s].y > this.world.groundAt(nodes[s].x, nodes[s].z) + 0.01) continue;
       const fwd = flood(s, (id) => nodes[id].links.map((l) => l.to));
       const rev = flood(s, (id) => back[id]);
       const comp = new Uint8Array(nodes.length);
@@ -295,7 +296,9 @@ export class NavGrid {
 
   // Flat, unobstructed walk between two nodes (no drops, no cutting corners).
   straight(a, b) {
-    if (Math.abs(a.y - b.y) > 0.05) return false;
+    // On hills the line may climb; on built levels it must stay level.
+    const slack = this.world.terrain ? 0.16 : 0.05;
+    if (!this.world.terrain && Math.abs(a.y - b.y) > 0.05) return false;
     const dx = b.x - a.x;
     const dz = b.z - a.z;
     const len = Math.hypot(dx, dz);
@@ -305,9 +308,11 @@ export class NavGrid {
     for (let i = 1; i <= n; i++) {
       const x = a.x + (dx * i) / n;
       const z = a.z + (dz * i) / n;
+      const y = a.y + ((b.y - a.y) * i) / n;
       for (const s of [-1, 1]) {
-        if (Math.abs(this.world.supportHeight(x + px * s, z + pz * s, a.y + STEP) - a.y) > 0.05) return false;
-        if (!this.clear(x + px * s, a.y, z + pz * s)) return false;
+        const ground = this.world.supportHeight(x + px * s, z + pz * s, y + STEP);
+        if (Math.abs(ground - y) > slack) return false;
+        if (!this.clear(x + px * s, ground, z + pz * s)) return false;
       }
     }
     return true;

@@ -424,6 +424,33 @@ const painters = {
     blotches(o, rng, 30, RUSTY, 10, 50, 0.7);
     return { normal: 0.6, scale: 3.4 };
   },
+  rock: (g, h, rng, o) => {
+    fill(g, '#8a8074');
+    fill(o, orm(0.9));
+    blotches(g, rng, 60, 'rgba(60,52,44,1)', 8, 44, 0.3);
+    blotches(g, rng, 30, 'rgba(210,200,180,1)', 6, 30, 0.22);
+    speckle(g, rng, 2000, ['#2c2822', '#cfc6b4'], 1, 2.4, 0.25);
+    blotches(h, rng, 90, 'rgba(255,255,255,1)', 6, 34, 0.3);
+    blotches(h, rng, 90, 'rgba(0,0,0,1)', 6, 34, 0.3);
+    return { normal: 2.4, scale: 3.2 };
+  },
+  sand: (g, h, rng, o) => {
+    fill(g, '#c2ab7c');
+    fill(o, orm(0.96));
+    blotches(g, rng, 40, 'rgba(140,112,70,1)', 12, 60, 0.18);
+    speckle(g, rng, 3200, ['#6d5a38', '#f0dfb4'], 1, 2, 0.3);
+    blotches(h, rng, 70, 'rgba(255,255,255,1)', 6, 24, 0.2);
+    return { normal: 1.2, scale: 2.6 };
+  },
+  grass: (g, h, rng, o) => {
+    fill(g, '#6a6e3e');
+    fill(o, orm(0.95));
+    blotches(g, rng, 50, 'rgba(48,62,24,1)', 10, 48, 0.35);
+    blotches(g, rng, 30, 'rgba(140,122,80,1)', 10, 40, 0.3);
+    speckle(g, rng, 3600, ['#2c3a14', '#a8a85c', '#7c6a44'], 1, 2.6, 0.45);
+    speckle(h, rng, 2400, ['#fff', '#000'], 1, 3, 0.3);
+    return { normal: 1.6, scale: 3.4 };
+  },
   clay: (g, h, rng, o) => {
     painters.plaster(g, h, rng, o, '#b4673f');
     return { normal: 1, scale: 1.4 };

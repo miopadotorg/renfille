@@ -127,10 +127,12 @@ export class Soldier {
     const p = this.pos;
     const next = { x: p.x, y: p.y, z: p.z };
     next[axis] += delta;
+    // Rising ground carries the feet up with it.
+    const feet = Math.max(p.y, world.groundAt(next.x, next.z) + 0.001);
     const hits = [];
     world.forOverlaps(
-      next.x - RADIUS, p.y + 0.001, next.z - RADIUS,
-      next.x + RADIUS, p.y + this.height, next.z + RADIUS,
+      next.x - RADIUS, feet + 0.001, next.z - RADIUS,
+      next.x + RADIUS, feet + this.height, next.z + RADIUS,
       (b) => {
         hits.push(b);
         return false;
@@ -138,12 +140,13 @@ export class Soldier {
     );
     if (!hits.length) {
       p[axis] = next[axis];
+      if (world.terrain) p.y = feet;
       return;
     }
     let top = -Infinity;
     for (const b of hits) top = Math.max(top, b.y1);
     // Step up onto low ledges.
-    if ((this.onGround || this.vel.y <= 0) && top - p.y <= STEP && !this.blocked(world, next.x, top + 0.001, next.z, this.height)) {
+    if ((this.onGround || this.vel.y <= 0) && top - feet <= STEP && !this.blocked(world, next.x, top + 0.001, next.z, this.height)) {
       p[axis] = next[axis];
       p.y = top + 0.001;
       return;
@@ -271,7 +274,7 @@ export class Soldier {
     let grounded = false;
     const { x, z } = this.pos;
     if (this.vel.y <= 0) {
-      let floor = 0;
+      let floor = world.groundAt(x, z);
       world.forOverlaps(x - RADIUS, Math.min(ny, this.pos.y) - 0.002, z - RADIUS, x + RADIUS, this.pos.y + 0.05, z + RADIUS, (b) => {
         if (b.y1 <= this.pos.y + 0.05) floor = Math.max(floor, b.y1);
         return false;
@@ -281,7 +284,7 @@ export class Soldier {
         grounded = true;
       } else if (wasGround && this.vel.y > -1) {
         // Snap down steps instead of floating off them.
-        let below = 0;
+        let below = world.groundAt(x, z);
         world.forOverlaps(x - RADIUS, this.pos.y - STEP, z - RADIUS, x + RADIUS, this.pos.y, z + RADIUS, (b) => {
           if (b.y1 <= this.pos.y) below = Math.max(below, b.y1);
           return false;

@@ -26,6 +26,9 @@ export const SURFACES = {
   containerGreen: ['container', '#5f8a58', 2.6],
   containerOrange: ['container', '#dd7d28', 2.6],
   barrel: ['paintrust', '#c07c54', 1.1],
+  rock: ['rock', null, 3.2],
+  sand: ['sand', null, 2.6],
+  grass: ['grass', null, 3.4],
 };
 
 // Photographed skies. `target` is the brightness the open sky is exposed to,
@@ -57,6 +60,8 @@ export function materialsOf(map) {
   names.add(map.theme.ground);
   // Scenery such as chimneys is always rusty steel.
   names.add('rust');
+  // Mountains and hills are faced with rock.
+  if (map.terrain || map.theme.horizon === 'mountains') names.add('rock');
   return [...names].filter((n) => SURFACES[n]);
 }
 

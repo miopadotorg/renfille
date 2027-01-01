@@ -1,10 +1,11 @@
 // Static level geometry: axis-aligned boxes with a uniform XZ grid for overlap
-// queries and a slab-test raycast. The floor is the plane y = 0.
+// queries and a slab-test raycast. The floor is the plane y = 0, or a heightfield.
 
 const CELL = 4;
 
 export class World {
-  constructor(boxes, halfW, halfD) {
+  constructor(boxes, halfW, halfD, terrain = null) {
+    this.terrain = terrain;
     this.boxes = boxes;
     this.halfW = halfW;
     this.halfD = halfD;
@@ -49,9 +50,13 @@ export class World {
     return this.forOverlaps(x0, y0, z0, x1, y1, z1, () => true) !== null;
   }
 
+  groundAt(x, z) {
+    return this.terrain ? this.terrain.heightAt(x, z) : 0;
+  }
+
   // Highest surface under the point (x, z) that is not above maxY.
   supportHeight(x, z, maxY, margin = 0.09) {
-    let best = 0;
+    let best = this.groundAt(x, z);
     const [c, r] = this.cellRange(x, z, x, z);
     for (const b of this.grid[r * this.cols + c]) {
       // A small footprint so hairline gaps between boxes do not count as holes.
@@ -89,8 +94,14 @@ export class World {
       hit = b;
       axis = tNear === t0 ? 0 : tNear === u0 ? 1 : 2;
     }
-    // Floor plane.
-    if (dy < 0) {
+    if (this.terrain) {
+      const tg = this.terrain.raycast(ox, oy, oz, dx, dy, dz, bestT);
+      if (tg !== null && tg < bestT) {
+        const n = this.terrain.normalAt(ox + dx * tg, oz + dz * tg);
+        return { t: tg, box: null, terrain: true, nx: n.x, ny: n.y, nz: n.z };
+      }
+    } else if (dy < 0) {
+      // Floor plane.
       const tf = -oy / dy;
       if (tf >= 0 && tf < bestT) return { t: tf, box: null, nx: 0, ny: 1, nz: 0 };
     }

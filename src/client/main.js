@@ -489,7 +489,7 @@ class Game {
   }
 
   surface(s) {
-    if (this.match.map.theme.ground === 'snow' && s.pos.y < 0.05) return 'stepSnow';
+    if (this.match.map.theme.ground === 'snow' && s.pos.y - this.match.world.groundAt(s.pos.x, s.pos.z) < 0.05) return 'stepSnow';
     let mat = null;
     this.match.world.forOverlaps(s.pos.x - 0.2, s.pos.y - 0.1, s.pos.z - 0.2, s.pos.x + 0.2, s.pos.y, s.pos.z + 0.2, (b) => {
       mat = b.mat;

@@ -300,8 +300,8 @@ function layout(seed, themeId) {
 
 // Moves objectives onto ground bots can really reach. Returns false if the
 // layout is broken.
-function settle(map) {
-  const world = new World(map.boxes, map.halfW, map.halfD);
+export function settle(map) {
+  const world = new World(map.boxes, map.halfW, map.halfD, map.terrain);
   const nav = new NavGrid(world);
   const snap = (p, limit) => {
     const n = nav.nearest(p, 10);

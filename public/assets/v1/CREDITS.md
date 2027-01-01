@@ -23,6 +23,9 @@ the [MatSynth](https://huggingface.co/datasets/gvecchio/MatSynth) dataset.
 | rust | [rusty_metal_sheet](https://polyhaven.com/a/rusty_metal_sheet) |
 | paintrust | [rusty_metal_02](https://polyhaven.com/a/rusty_metal_02) |
 | planks | [weathered_planks](https://polyhaven.com/a/weathered_planks) |
+| rock | [rock_boulder_dry](https://polyhaven.com/a/rock_boulder_dry) |
+| sand | [sand_01](https://polyhaven.com/a/sand_01) |
+| grass | [aerial_grass_rock](https://polyhaven.com/a/aerial_grass_rock) |
 
 | Sky | Source |
 | --- | --- |

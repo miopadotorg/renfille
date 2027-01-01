@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Match } from '../src/sim/match.js';
 import { MAPS } from '../src/sim/maps/index.js';
+import { generateWildlands } from '../src/sim/maps/wildlands.js';
 import { MODES } from '../src/sim/modes.js';
 import { emptyCmd } from '../src/sim/soldier.js';
 import { PRIMARIES, ATTACHMENTS, PERKS, WEAPONS, fitWeapon, damageAt } from '../src/sim/weapons.js';
@@ -259,4 +260,50 @@ test('standing on a box under a low roof ducks instead of trapping you', () => {
   me.pos = { x: 12.73, y: 0.901, z: -8.9 };
   for (let i = 0; i < 90; i++) match.step(1 / 60, { ...emptyCmd(), mz: 1, yaw: Math.PI / 2 });
   assert.ok(Math.abs(me.pos.x - 12.73) > 0.5, `still pinned at ${me.pos.x}`);
+});
+
+test('wildlands terrain is mirrored, walkable and repeatable', () => {
+  for (const biome of ['dunes', 'tundra', 'moor']) {
+    for (let seed = 1; seed <= 6; seed++) {
+      const map = generateWildlands(seed, biome);
+      const t = map.terrain;
+      assert.ok(t.max > 2, `${biome} ${seed} is flat`);
+      for (let x = -map.halfW; x < map.halfW; x += 3.3) {
+        for (let z = -map.halfD; z < map.halfD; z += 2.7) {
+          assert.ok(Math.abs(t.heightAt(x, z) - t.heightAt(-x, -z)) < 1e-4, `${biome} ${seed} not mirrored`);
+          // No slope too steep to walk.
+          assert.ok(t.normalAt(x, z).y > 0.82, `${biome} ${seed} has a cliff at ${x},${z}`);
+        }
+      }
+    }
+  }
+  assert.deepEqual(generateWildlands(4).boxes, generateWildlands(4).boxes);
+});
+
+test('bullets and soldiers respect the ground', () => {
+  const match = new Match({ mapId: 'wildlands', mapSeed: 3, modeId: 'tdm', human: true, seed: 1, limit: 99 });
+  const world = match.world;
+  const down = world.raycast(5, 20, 5, 0, -1, 0, 40);
+  assert.ok(Math.abs(20 - down.t - world.groundAt(5, 5)) < 0.01);
+  const me = match.player;
+  for (const s of match.soldiers) if (s !== me) s.alive = false;
+  match.freeze = 0;
+  // Walk across the hills: feet never sink into the ground or hang in the air.
+  for (const yaw of [0, 1.3, 2.9, 4.4]) {
+    for (let i = 0; i < 400; i++) {
+      match.step(1 / 60, { ...emptyCmd(), mz: 1, yaw });
+      const ground = world.groundAt(me.pos.x, me.pos.z);
+      assert.ok(me.pos.y >= ground - 0.01, `sank to ${me.pos.y} under ${ground}`);
+      if (me.onGround) assert.ok(me.pos.y - world.supportHeight(me.pos.x, me.pos.z, me.pos.y + 0.1, 0.4) < 0.1, 'floating');
+    }
+  }
+});
+
+test('bots fight across the wildlands', () => {
+  for (const [seed, mode] of [[1, 'tdm'], [2, 'dom'], [3, 'hill'], [4, 'elim']]) {
+    const r = run('wildlands', mode, 'regular', seed, 900, { mapSeed: seed });
+    assert.ok(r.over, `${mode} on seed ${seed} did not finish`);
+    assert.ok(r.kills > 5);
+    assert.ok(r.stuck < 4, `${r.stuck} bots stuck`);
+  }
 });
