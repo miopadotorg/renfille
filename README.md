@@ -36,8 +36,10 @@ weapons, sound and music. There are no asset files and no server.
 | T | Squad order: free, follow, hold |
 | Tab, Esc | Scoreboard, pause |
 
-**Gamepad:** sticks to move and look, LT aim, RT fire, A jump, X reload and pick
-up, LB tactical, RB frag, L3 sprint, R3 knife.
+**Gamepad:** sticks to move and look, LT aim, RT fire, A jump, B crouch, X reload
+and pick up, Y switch weapon, LB tactical, RB frag, L3 sprint, R3 knife, D-pad for
+killstreaks (up, right, down) and squad orders (left), Start to pause. Menus use
+the mouse.
 
 **Phone or tablet:** hold it sideways. Use the left half as a stick (push past the
 edge to sprint), drag on the right to look, and use the buttons. Tap a ready
