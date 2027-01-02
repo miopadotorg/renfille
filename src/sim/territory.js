@@ -12,8 +12,6 @@ const TAKE = 8;
 const BATTLE_TIME = 60;
 // How close the two sides must be to count as meeting.
 const MEET = 14;
-// A side with a person on it drags its own zone if they have not for this long.
-const PATIENCE = 60;
 
 const toSegment = (x, z, b) => {
   const dx = b.x1 - b.x0;
@@ -44,7 +42,7 @@ export class Territory {
     this.tickT = 0;
     this.autoWait = 6;
     // Seconds until each side's commander next drags a zone of their own accord.
-    this.callWait = [0, 1].map((team) => (match.player?.team === team ? PATIENCE : 18 + team * 7));
+    this.callWait = [18, 25];
     // Changes whenever the picture does, so the map knows to redraw.
     this.version = 1;
 
@@ -141,7 +139,9 @@ export class Territory {
     if (!foreign) return null;
     // Each side fights for one zone of its own, which replaces any spontaneous one.
     this.battles = this.battles.filter((b) => b.by !== team && b.by !== -1);
-    this.callWait[team] = this.match.player?.team === team ? PATIENCE : 25 + this.match.rng() * 20;
+    this.callWait[team] = 25 + this.match.rng() * 20;
+    // A person's newest order is the one their squad follows.
+    if (this.match.command.of(team)?.isBot === false) this.match.order = 'follow';
     return this.raise(team, zone);
   }
 
@@ -160,7 +160,7 @@ export class Territory {
     if (winner >= 0) this.eachCell(battle, (i) => this.set(i, winner));
     this.match.events.push({ type: 'battleEnd', zone: battle, team: winner });
     for (const bot of this.match.bots) bot.objectiveT = 0;
-    if (battle.by >= 0) this.callWait[battle.by] = this.match.player?.team === battle.by ? PATIENCE : 25 + this.match.rng() * 20;
+    if (battle.by >= 0) this.callWait[battle.by] = 25 + this.match.rng() * 20;
     this.autoWait = 20;
   }
 
@@ -226,10 +226,11 @@ export class Territory {
     else if (battle.left <= 0) this.finish(battle, -1);
   }
 
-  // Each side's commander drags zones of its own. Where a person is in charge,
-  // only after leaving it to them for a while.
+  // A commander who is a bot drags zones of its own. A person's squad is only
+  // sent where they say.
   command(dt) {
     for (let team = 0; team < 2; team++) {
+      if (this.match.command.of(team)?.isBot === false) continue;
       if (this.battles.some((b) => b.by === team)) continue;
       if ((this.callWait[team] -= dt) > 0) continue;
       this.callWait[team] = 10;
@@ -284,11 +285,13 @@ export class Territory {
     this.raise(-1, { x0: x, z0: z, x1: x, z1: z, r: this.radius });
   }
 
-  // Where this bot should head to join a battle, or null.
-  goalFor(bot) {
+  // Where this bot should head to join a battle, or null. With `own`, only a
+  // zone its side dragged counts.
+  goalFor(bot, own = false) {
     if (!this.battles.length) return null;
     const s = bot.soldier;
-    const battle = this.battles.find((b) => b.by === s.team) || this.battles[0];
+    const battle = this.battles.find((b) => b.by === s.team) || (own ? null : this.battles[0]);
+    if (!battle) return null;
     if (bot.post?.id !== battle.id) {
       // A place of their own inside it, so that the team does not pile up.
       const along = (s.id * 0.618) % 1;

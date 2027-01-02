@@ -514,7 +514,6 @@ class Game {
       seed: overrides.seed ?? ((Math.random() * 1e9) | 0),
       limit: overrides.limit || 0,
     });
-    match.order = 'auto';
     this.load(match);
     this.tune = { t: 0, frames: 0, wait: 3 };
     this.me = match.player;
@@ -534,7 +533,7 @@ class Game {
     const mode = MODES.find((m) => m.id === c.mode);
     const n = match.teamSize;
     const goal = mode.id === 'tdm' ? `First to ${match.mode.limit} points: kills and ground.` : mode.desc;
-    this.hud.intro(match.map.name, `${mode.name} · ${n} v ${n}`, goal);
+    this.hud.intro(match.map.name, `${mode.name} · ${n} v ${n}`, `${goal} You command your squad; ${match.command.of(1).name} commands the enemy.`);
     this.chosen = false;
     this.input.requireLock = !this.noLock;
     this.lock();
@@ -616,11 +615,11 @@ class Game {
       if (!this.hud.toggleMap()) this.lock();
       else if (document.pointerLockElement) document.exitPointerLock();
     } else if (a === 'order') {
-      m.order = m.order === 'auto' ? 'follow' : m.order === 'follow' ? 'hold' : 'auto';
+      m.order = m.order === 'follow' ? 'hold' : 'follow';
       if (m.order === 'hold') m.holdPoint = { ...me.pos };
       for (const b of m.bots) b.objectiveT = 0;
       this.audio.play('ui', { volume: 0.8 });
-      this.audio.say(m.order === 'follow' ? 'Squad, on me' : m.order === 'hold' ? 'Hold this position' : 'Weapons free');
+      this.audio.say(m.order === 'follow' ? 'Squad, on me' : 'Hold this position');
     } else if (me.alive) {
       m.useStreak(me, a);
     }
@@ -816,6 +815,7 @@ class Game {
             this.hud.medal(e.medals);
             if (e.headshot) this.stats.headshots++;
             this.stats.bestStreak = Math.max(this.stats.bestStreak, me.streak);
+            if (m.mode.respawn && e.victim === m.command.of(e.victim.team)) banner('Enemy commander down', 'Their squad waits for them', 'ally', 1.6);
           }
           if (e.victim === me) {
             this.deathInfo = { killer: e.killer, weapon: e.weapon, headshot: e.headshot, dist: e.dist, t: 0 };
@@ -925,13 +925,19 @@ class Game {
         }
         case 'battle': {
           if (!me) break;
-          const order = e.by === me.team ? 'All units: attack the yellow zone'
-            : e.by < 0 ? 'Contact! All units: fight in the yellow zone' : 'Enemy push! All units to the yellow zone';
+          // Only your own zone moves the squad by itself. The rest is your call.
+          const order = e.by === me.team ? 'Squad: attack the yellow zone'
+            : e.by < 0 ? 'Contact! Lead your squad to the yellow zone' : 'Enemy push! Lead your squad to the yellow zone';
           this.audio.play('beep', { volume: 0.9 });
           this.audio.say(order.replace(/[:!]/g, ','));
           banner('Battle zone', order, 'warn', 3);
           break;
         }
+        case 'commander':
+          if (!me) break;
+          if (e.soldier.team !== me.team) banner('Enemy commander down', `${e.soldier.name} takes command`, 'ally', 2);
+          else banner(`${e.soldier.name} takes command`, 'Your squad follows them', 'warn', 2);
+          break;
         case 'battleEnd':
           if (!me) break;
           if (e.team < 0) banner('Battle over', 'Nobody took the zone', '', 1.6);

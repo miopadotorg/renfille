@@ -4,6 +4,7 @@
 import { clamp, wrapAngle, anglesTo, dist2D, dist3 } from '../core/math.js';
 import { emptyCmd, STAND_H } from './soldier.js';
 import { GRENADE } from './weapons.js';
+import { slot } from './command.js';
 import { partInSight, exposure, laneCost } from './sense.js';
 
 const DEG = Math.PI / 180;
@@ -564,7 +565,9 @@ export class BotBrain {
     const fx = (e.pos.x - s.pos.x) / (d || 1);
     const fz = (e.pos.z - s.pos.z) / (d || 1);
     if (d > def.aiMax) {
-      this.moveTo(e.pos, dt, cmd);
+      // Out of range: close in, unless that means leaving the commander.
+      const bound = this.goal?.kind === 'follow' || this.goal?.kind === 'hold';
+      this.moveTo(bound ? this.goal : e.pos, dt, cmd);
       return;
     }
     let wx = -fz * this.strafe;
@@ -741,24 +744,35 @@ export class BotBrain {
     if (!cmd.sprint && watching && dist2D(s.pos, lead.pos) < 10) cmd.ads = true;
   }
 
+  // This bot's place by its commander.
+  followGoal() {
+    const match = this.match;
+    const s = this.soldier;
+    const at = match.command.anchor(s.team);
+    const node = match.nav.nearest(slot(match, s, at), 6);
+    // No footing at that height: close up on the commander instead.
+    const p = node && Math.abs(node.y - at.y) < 1.5 ? node : at;
+    return { x: p.x, y: p.y, z: p.z, r: 2.5, kind: 'follow' };
+  }
+
+  // Followers stay with their commander. Only a commander who is a bot decides
+  // for itself where to go.
   pickGoal() {
     const match = this.match;
     const s = this.soldier;
-    if (match.player && s.team === match.player.team && match.player.alive) {
-      if (match.order === 'follow') {
-        const p = match.player.pos;
-        return { x: p.x + this.offset.x * 1.5, y: p.y, z: p.z + this.offset.z * 1.5, r: 2.5, kind: 'follow' };
-      }
+    const leader = match.command.of(s.team);
+    if (leader && !leader.isBot) {
+      // A person's latest order: hold a spot, or take the zone they dragged.
       if (match.order === 'hold' && match.holdPoint) {
         const p = match.holdPoint;
         return { x: p.x + this.offset.x, y: p.y, z: p.z + this.offset.z, r: 1.6, kind: 'hold' };
       }
+      const ordered = match.territory.goalFor(this, true);
+      if (ordered) return ordered;
     }
-    // A battle zone calls everyone in, bar the one in three minding the flags.
-    if (!match.mode.zones.length || this.role !== 0 || match.teamSize < 3) {
-      const battle = match.territory.goalFor(this);
-      if (battle) return battle;
-    }
+    if (leader && leader !== s) return this.followGoal();
+    const battle = match.territory.goalFor(this);
+    if (battle) return battle;
     const objective = match.mode.objective(this);
     if (objective) return objective;
     // Deathmatch: roam between hot spots, drifting towards the enemy side.

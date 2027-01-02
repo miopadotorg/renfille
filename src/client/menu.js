@@ -71,7 +71,7 @@ const CONTROLS = [
   ['W A S D', 'Move'], ['Mouse', 'Look'], ['Left click', 'Fire'], ['Right click', 'Aim down sights'],
   ['Shift', 'Sprint'], ['C or Ctrl', 'Crouch · slide while sprinting'], ['Space', 'Jump · climb ledges'],
   ['R', 'Reload'], ['1 / 2 / wheel', 'Switch weapon'], ['E', 'Pick up a dropped weapon'], ['V or F', 'Knife'], ['G', 'Frag (hold to cook)'],
-  ['Q', 'Smoke or flash'], ['3 / 4 / 5', 'Killstreak rewards'], ['T', 'Squad order: free, follow, hold'],
+  ['Q', 'Smoke or flash'], ['3 / 4 / 5', 'Killstreak rewards'], ['T', 'Squad order: follow me, or hold here'],
   ['M', 'Zone map · drag on it to start a battle'], ['Tab', 'Scoreboard'], ['Esc', 'Pause'],
 ];
 

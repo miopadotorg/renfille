@@ -75,11 +75,12 @@ export function scoreboardHtml(match) {
   const me = match.player;
   const table = (team, title) => {
     const all = match.soldiers.filter((s) => s.team === team).sort((a, b) => b.score - a.score);
-    // Past ten a side, the best ten are listed, and always yourself.
-    const shown = all.length > 10 ? all.filter((s, i) => i < 10 || s === me) : all;
+    const leader = match.command.of(team);
+    // Past ten a side, the best ten are listed, with the commander and yourself.
+    const shown = all.length > 10 ? all.filter((s, i) => i < 10 || s === me || s === leader) : all;
     const rest = all.length - shown.length;
     const rows = shown
-      .map((s) => `<tr class="${s === me ? 'me' : ''} ${s.alive ? '' : 'dead'}"><td>${esc(s.name)}</td><td>${s.score}</td><td>${s.kills}</td><td>${s.deaths}</td><td>${s.assists}</td></tr>`)
+      .map((s) => `<tr class="${s === me ? 'me' : ''} ${s.alive ? '' : 'dead'}"><td>${s === leader ? '★ ' : ''}${esc(s.name)}</td><td>${s.score}</td><td>${s.kills}</td><td>${s.deaths}</td><td>${s.assists}</td></tr>`)
       .join('') + (rest ? `<tr class="rest"><td colspan="5">and ${rest} more</td></tr>` : '');
     return `<table class="team${team === (me?.team ?? 0) ? 0 : 1}${match.teamSize > 5 ? ' crowd' : ''}"><caption><span>${title}</span><b>${match.mode.score[team]}</b></caption>
       <thead><tr><th>Operator</th><th>Score</th><th>K</th><th>D</th><th>A</th></tr></thead><tbody>${rows}</tbody></table>`;
@@ -575,7 +576,9 @@ export class Hud {
       const ready = me.rewards?.has(s.id);
       return `<div class="${ready ? 'ready' : ''}" style="--p:${ready ? 1 : Math.min(me.streak, s.kills) / s.kills}"><kbd>${i + 3}</kbd>${esc(s.name)}<small>${ready ? 'READY' : `${Math.min(me.streak, s.kills)}/${s.kills}`}</small></div>`;
     }).join(''));
-    this.set('order', order === 'follow' ? 'Squad: on me' : order === 'hold' ? 'Squad: hold position' : 'Squad: free');
+    const attacking = match.territory.battles.some((b) => b.by === me.team);
+    const leader = match.command.of(me.team);
+    this.set('order', leader !== me ? `Squad: with ${leader.name}` : order === 'hold' ? 'Squad: hold position' : attacking ? 'Squad: attack the zone' : 'Squad: on me');
     this.set('fps', this.settings.showFps ? `${fps} fps` : '');
 
     const ads = viewer.adsT || 0;

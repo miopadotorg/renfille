@@ -10,6 +10,7 @@ import { Soldier, emptyCmd } from './soldier.js';
 import { BotBrain } from './bot.js';
 import { createMode } from './modes.js';
 import { Territory } from './territory.js';
+import { Command, slot } from './command.js';
 import { PLAN_TIME, READY_TIME, WAIT_TIME, flightPath, landingSpot, chooseSpot, jump, hop, fall } from './drop.js';
 import { damageAt, fitWeapon, GRENADE, TACTICALS, MELEE, PRIMARIES, ATTACHMENTS, PERKS } from './weapons.js';
 
@@ -194,6 +195,9 @@ export class Match {
       }
     }
     this.mode = createMode(this, this.opts.modeId, this.opts.limit);
+    // What a person has told their squad to do: 'follow' or 'hold'.
+    this.order = 'follow';
+    this.command = new Command(this);
     this.territory = new Territory(this);
     this.startRound();
   }
@@ -222,6 +226,7 @@ export class Match {
       s.prev = emptyCmd();
     }
     for (const b of this.bots) b.reset();
+    this.command.reset();
     if (this.opts.drop) this.boardPlane();
     this.events.push({ type: 'roundStart', round: this.mode.round || 1 });
   }
@@ -229,15 +234,24 @@ export class Match {
   boardPlane() {
     this.flight = flightPath(this);
     this.flight.at = this.time + this.freeze;
-    // Sides take turns choosing, so neither always gets the better spots.
-    for (let i = 0; i < this.teamSize; i++) {
-      for (const s of [this.soldiers[i], this.soldiers[this.teamSize + i]]) {
-        if (s.isBot) jump(this, s, chooseSpot(this, s));
-      }
+    // Commanders choose first. Until a person does, they are bound for their
+    // own side.
+    for (let team = 0; team < 2; team++) {
+      const c = this.command.of(team);
+      jump(this, c, c.isBot ? chooseSpot(this, c) : landingSpot(this, c.pos.x, c.pos.z));
     }
-    // Until a person chooses, they are bound for their own side.
-    const me = this.player;
-    if (me) jump(this, me, landingSpot(this, me.pos.x, me.pos.z));
+    // Everyone else comes down round theirs.
+    for (const s of this.soldiers) if (s !== this.command.of(s.team)) this.jumpAfter(s);
+  }
+
+  // Where a follower comes down: their own place by the commander.
+  squadSpot(s) {
+    const p = slot(this, s, this.command.anchor(s.team));
+    return landingSpot(this, p.x, p.z);
+  }
+
+  jumpAfter(s) {
+    jump(this, s, this.squadSpot(s));
   }
 
   // The player's choice of where to come down. Returns the spot taken, or null
@@ -249,6 +263,8 @@ export class Match {
     const aboard = me.alive && me.air?.round && this.time < me.air.at;
     if (!waiting && !aboard) return null;
     const spot = landingSpot(this, x, z);
+    // The squad goes where its commander does.
+    this.command.rally(me.team);
     if (waiting) {
       me.pick = spot;
       return spot;
@@ -261,6 +277,8 @@ export class Match {
       for (const s of this.soldiers) if (s.air) s.air.at -= cut;
     }
     jump(this, me, spot);
+    // Those not yet out of the plane change course with them.
+    for (const s of this.soldiers) if (s !== me && s.team === me.team && s.air?.round && !s.air.out) this.jumpAfter(s);
     return spot;
   }
 
@@ -340,8 +358,11 @@ export class Match {
         if (s.alive) continue;
         s.respawnT -= dt;
         if (s.respawnT > 0) continue;
-        // A person is given a while to choose where to come down.
+        // A person is given a while to choose where to come down,
         if (this.opts.drop && !s.isBot && !s.pick && s.respawnT > -WAIT_TIME) continue;
+        // and a squad waits to come back with its commander.
+        const c = this.command.of(s.team);
+        if (s !== c && !c.alive) continue;
         this.respawn(s);
       }
     }
@@ -363,9 +384,12 @@ export class Match {
     let point;
     let to = null;
     if (this.opts.drop) {
-      to = s.pick || (s.isBot ? chooseSpot(this, s) : this.safeSpawn(s));
+      if (!s.isBot) to = s.pick || this.safeSpawn(s);
+      else to = this.command.of(s.team) === s ? chooseSpot(this, s) : this.squadSpot(s);
       point = { ...to, yaw: s.yaw };
     } else point = this.safeSpawn(s);
+    // The squad makes for wherever its commander comes back in.
+    if (this.command.of(s.team) === s) this.command.rally(s.team);
     const streak = s.streak;
     s.spawn(point, this.time);
     if (to) hop(this, s, to);
@@ -523,6 +547,7 @@ export class Match {
     victim.killedBy = attacker;
     victim.diedAt = this.time;
     this.drop(victim);
+    this.command.fallen(victim);
     const medals = [];
     const killer = attacker && attacker !== victim ? attacker : null;
     if (killer) {

@@ -48,6 +48,7 @@ under Settings → Pages and point a `CNAME` DNS record for it at
 - **Open World:** one big map, 230 by 300 metres, built from a seed, with a
   village, two outposts, farms, woods and rocks, for up to 125 v 125
 - **Drop in:** nobody spawns on the ground. See below
+- **Commanders:** each side follows one leader. You lead yours. See below
 - **Zone war:** in every mode, each side starts holding half the field. See below
 - **4 modes:** Team Deathmatch, Domination, Hotzone, Last Squad (one life a round)
 - **3 hand-built maps:** Foundry (dusk steel works), Saltmarket (noon bazaar),
@@ -57,9 +58,9 @@ under Settings → Pages and point a `CNAME` DNS record for it at
 - **Random arenas:** a seed builds a new walled map, in dusk, noon, snow or rainy
   neon night. The same seed always gives the same map, so you can share it
 - **7 weapons** with attachments, **6 perks**, frags, smoke, flash and a knife
-- **Bots** that see, hear, remember, take cover, flank, throw grenades, play the
-  objective and take your orders. Four difficulty levels, set separately for your
-  squad and theirs
+- **Bots** that see, hear, remember, take cover, flank, throw grenades, follow
+  their commander and take your orders. Four difficulty levels, set separately for
+  your squad and theirs
 - **Killstreaks:** Recon Sweep (3), Mortar Barrage (5), Heavy Plate (7)
 - Killcam, final killcam, squad radio, medals, career stats and ranks
 
@@ -72,6 +73,22 @@ comes down on a parachute, and nobody in the air can shoot or be hit. After a
 death you choose again and a quicker drop brings you back. Last Squad drops once
 a round.
 
+## Commanders
+
+You command your squad; the other side picks one of its bots. Bots follow their
+commander, not their own ideas: they drop round the spot where the commander
+lands and stay with them on the ground.
+
+- **T** (or the **Squad** button) switches your squad between following you and
+  holding the spot where you stood
+- Dragging a battle zone on the map sends your squad into it
+- A zone that appears any other way does not move them: take them there yourself
+- When you die, your squad waits where you fell, or heads for the spot you pick,
+  and those who are down drop with you
+- The enemy commander works the same way, and decides where that side goes.
+  The scoreboard marks both commanders with a star
+- Last Squad has no respawns, so a bot takes over from a fallen commander
+
 ## Zone war
 
 - Each side starts with half the map: yours is blue, the enemy's is red
@@ -82,8 +99,8 @@ a round.
   there
 - Hold the majority inside it for about 8 seconds and your team takes all of it.
   It is called off after 60 seconds if neither side manages that
-- The enemy drags zones too, and one also appears where the two sides run into
-  each other. If you have not dragged one for a minute, your squad picks its own
+- The enemy commander drags zones too, and one also appears where the two sides
+  run into each other
 - The radar shows everyone as a blue or red circle. Turn "Zone map: show everyone
   on the radar" off in Settings to have enemies show only when heard or swept
 
@@ -197,7 +214,7 @@ photographs.
 | G | Frag (hold to cook) |
 | Q | Smoke or flash |
 | 3, 4, 5 | Killstreak rewards |
-| T | Squad order: free, follow, hold |
+| T | Squad order: follow me, or hold here |
 | M | Zone map; drag on it to set a battle zone |
 | Tab, Esc | Scoreboard, pause |
 

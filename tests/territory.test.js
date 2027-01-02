@@ -106,13 +106,12 @@ test('a round of Last Squad that times out goes to the side with more ground', (
   assert.deepEqual(mode.score, [0, 1]);
 });
 
-test('a squad left without orders picks a zone of its own after a minute', () => {
+test("a person's squad is sent nowhere they did not say; a bot commander drags zones itself", () => {
   const m = make();
   const t = m.territory;
-  t.command(59);
+  t.command(120);
   assert.equal(t.battles.filter((b) => b.by === 0).length, 0);
-  t.command(2);
-  assert.equal(t.battles.filter((b) => b.by === 0).length, 1);
+  assert.equal(t.battles.filter((b) => b.by === 1).length, 1);
 });
 
 test('battle zones appear and are settled in a real match', () => {
