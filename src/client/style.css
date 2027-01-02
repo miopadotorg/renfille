@@ -68,6 +68,8 @@ html, body {
 .side.ally .pips { justify-content: flex-end; }
 .pips i { width: 12px; height: 12px; background: currentColor; transform: skewX(-12deg); }
 .pips i.off { opacity: 0.2; }
+.crowd .pips { gap: 3px; }
+.crowd .pips i { width: 7px; }
 #clock { font-size: 20px; font-weight: 700; background: var(--panel); padding: 2px 12px; border-radius: 4px; font-variant-numeric: tabular-nums; }
 #modeline { font-size: 11px; text-transform: uppercase; letter-spacing: 0.12em; opacity: 0.75; margin-top: 4px; }
 #feed { right: 16px; top: 16px; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
@@ -143,6 +145,11 @@ table.team0 caption { color: var(--blue); }
 table.team1 caption { color: var(--red); }
 tr.me { background: rgba(255, 210, 63, 0.16); }
 tr.dead { opacity: 0.45; }
+/* Big squads: tighter rows, and scroll if the screen is still too short. */
+table.crowd td { padding: 1px 6px; font-size: 12px; }
+/* On the end screen the two big squads sit side by side. */
+.boards.split { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 0 18px; }
+#scoreboard { max-height: 96vh; overflow-y: auto; }
 
 /* Menus */
 .screen { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; padding: 16px; z-index: 10; }

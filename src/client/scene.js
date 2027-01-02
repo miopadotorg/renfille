@@ -6,6 +6,7 @@ import { landscapeGeometry, groundMaterial, mergedRocks } from './landscape.js';
 import { Mirrors } from './mirrors.js';
 import { material, textSprite, softSprite, wearMap } from './textures.js';
 import { makeRng } from '../core/math.js';
+import { tileGroup } from './tiles.js';
 import { mergeByMaterial } from './merge.js';
 import { propGeometry, boughs, frond } from './props.js';
 import { environmentFrom, lightCone } from './atmosphere.js';
@@ -446,7 +447,8 @@ export function buildLevel(map, renderer, photo = null) {
 
   const decor = new THREE.Group();
   for (const d of map.decor) DECOR[d.type]?.(d, decor, anim);
-  root.add(mergeByMaterial(decor));
+  root.add(tileGroup(mergeByMaterial(decor)));
+  tileGroup(root);
   // Puddles, wet streets, ice and water.
   const mirrors = new Mirrors(map, map.decor, theme);
   root.add(mirrors.group);

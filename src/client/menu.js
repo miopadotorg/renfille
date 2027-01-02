@@ -1,5 +1,6 @@
 // Main menu, pause and end-of-match screens.
 import { MODES } from '../sim/modes.js';
+import { MAX_TEAM } from '../sim/match.js';
 import { MAP_LIST, MAPS, SEEDED } from '../sim/maps/index.js';
 import { WEAPONS, PRIMARIES, TACTICALS, ATTACHMENTS, PERKS, fitWeapon } from '../sim/weapons.js';
 import { SKILLS } from '../sim/bot.js';
@@ -55,6 +56,7 @@ const SETTINGS_FORM = [
   range('sfx', 'Effects volume', 0, 1, 0.05, (v) => `${Math.round(v * 100)}%`),
   range('music', 'Music volume', 0, 1, 0.05, (v) => `${Math.round(v * 100)}%`),
   { type: 'select', key: 'quality', label: 'Graphics', options: [['auto', 'Auto'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['ultra', 'Ultra']] },
+  check('dynamicRes', 'Adaptive resolution'),
   check('motionBlur', 'Motion blur'),
   check('invertY', 'Invert vertical look'),
   check('toggleAds', 'Click to toggle aiming'),
@@ -192,12 +194,13 @@ export class Menu {
       : '';
     const skills = Object.entries(SKILLS).map(([id, s]) => [id, s.label]);
     return `<h3>Mode</h3><div class="grid modes">${modes}</div>
+      <h3>Team size</h3>${this.chips('teamSize', [['random', 'Random'], ...Array.from({ length: MAX_TEAM }, (_, i) => [String(i + 1), `${i + 1}v${i + 1}`])])}
       <h3>Map</h3><div class="grid maps">${maps}</div>${seedRow}
       <div class="row">
         <div><h3>Enemy bots</h3>${this.chips('difficulty', skills)}</div>
-        <div><h3>Your two bots</h3>${this.chips('ally', [['match', 'Same'], ...skills])}</div>
+        <div><h3>Your squad</h3>${this.chips('ally', [['match', 'Same'], ...skills])}</div>
       </div>
-      <button class="start" data-do="start">Deploy<small>3 v 3 · ${MODES.find((m) => m.id === c.mode).name} · ${this.mapName()} · ${WEAPONS[c.primary].name}</small></button>`;
+      <button class="start" data-do="start">Deploy<small>${c.teamSize === 'random' ? `Random size, up to ${MAX_TEAM} v ${MAX_TEAM}` : `${c.teamSize} v ${c.teamSize}`} · ${MODES.find((m) => m.id === c.mode).name} · ${this.mapName()} · ${WEAPONS[c.primary].name}</small></button>`;
   }
 
   loadoutHtml() {
@@ -292,7 +295,7 @@ export class Menu {
     $('end').innerHTML = `<div class="panel">
       <h2 class="${outcome}">${title}</h2>
       <p class="final"><b class="ally">${match.mode.score[match.player.team]}</b> – <b class="foe">${match.mode.score[1 - match.player.team]}</b></p>
-      <div class="boards">${scoreboardHtml(match)}</div>
+      <div class="boards ${match.teamSize > 5 ? 'split' : ''}">${scoreboardHtml(match)}</div>
       <div class="rank"><b>+${gained} XP · Level ${b.level} ${esc(b.rank)}${b.level > a.level ? ' · LEVEL UP' : ''}</b>
         <div class="xpbar"><span style="width:${(b.into / b.need) * 100}%"></span></div><small>${lines.map(esc).join(' · ')}</small></div>
       <div class="pair"><button class="start" data-do="start">Play again</button><button class="ghost" data-do="quit">Main menu</button></div></div>`;

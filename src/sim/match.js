@@ -15,8 +15,9 @@ export const STREAKS = [
   { id: 'plate', kills: 7, name: 'Heavy Plate' },
 ];
 
-const ALLY_NAMES = ['Rook', 'Sable', 'Juno', 'Wren', 'Dakota', 'Nilam'];
-const ENEMY_NAMES = ['Flint', 'Marrow', 'Vex', 'Hollow', 'Grit', 'Cinder'];
+export const MAX_TEAM = 10;
+const ALLY_NAMES = ['Rook', 'Sable', 'Juno', 'Wren', 'Dakota', 'Nilam', 'Kestrel', 'Tala', 'Mosi', 'Arjun', 'Ira', 'Piper'];
+const ENEMY_NAMES = ['Flint', 'Marrow', 'Vex', 'Hollow', 'Grit', 'Cinder', 'Shard', 'Brack', 'Nox', 'Talon', 'Ruin', 'Mire'];
 const RESPAWN = 3.8;
 const DROP_LIFE = 20;
 
@@ -28,9 +29,30 @@ export function loadLevel(mapId, mapSeed) {
     const world = new World(map.boxes, map.halfW, map.halfD, map.terrain);
     // Only a few generated arenas are worth keeping around.
     if (levelCache.size > 8) levelCache.delete(levelCache.keys().next().value);
-    levelCache.set(key, { map, world, nav: new NavGrid(world) });
+    const nav = new NavGrid(world);
+    fillSpawns(map, world, nav);
+    levelCache.set(key, { map, world, nav });
   }
   return levelCache.get(key);
+}
+
+// Maps list a few spawn points a side; big teams need more, on open ground
+// close to the ones the map chose.
+function fillSpawns(map, world, nav) {
+  for (const list of map.spawns) {
+    const cx = list.reduce((a, p) => a + p.x, 0) / list.length;
+    const cz = list.reduce((a, p) => a + p.z, 0) / list.length;
+    const spots = nav.nodes
+      .filter((n) => n.open >= 7 && Math.abs(n.y - world.groundAt(n.x, n.z)) < 0.3)
+      .map((n) => ({ n, v: Math.abs(n.z - cz) * 1.7 + Math.abs(n.x - cx) }))
+      .sort((a, b) => a.v - b.v);
+    for (const gap of [2, 1.3]) {
+      for (const { n } of spots) {
+        if (list.length >= MAX_TEAM) break;
+        if (list.every((p) => Math.hypot(p.x - n.x, p.z - n.z) >= gap)) list.push({ x: n.x, y: n.y, z: n.z, yaw: list[0].yaw });
+      }
+    }
+  }
 }
 
 // Distance along a ray to a sphere, or Infinity.
@@ -82,6 +104,8 @@ export class Match {
     this.opts = {
       mapId: 'foundry', mapSeed: 1, modeId: 'tdm', difficulty: 'regular', allyDifficulty: null,
       loadout: { primary: 'harrier', tactical: 'flash' }, human: true, seed: 1, limit: 0,
+      // Soldiers a side, 1 to 10, or 'random'.
+      teamSize: 3,
       ...opts,
     };
     const level = loadLevel(this.opts.mapId, this.opts.mapSeed);
@@ -110,8 +134,10 @@ export class Match {
     };
     const ally = pickNames(ALLY_NAMES);
     const foe = pickNames(ENEMY_NAMES);
-    for (let i = 0; i < 6; i++) {
-      const team = i < 3 ? 0 : 1;
+    const size = this.opts.teamSize === 'random' ? 1 + this.rng.int(MAX_TEAM) : Number(this.opts.teamSize) || 3;
+    this.teamSize = Math.max(1, Math.min(MAX_TEAM, size));
+    for (let i = 0; i < this.teamSize * 2; i++) {
+      const team = i < this.teamSize ? 0 : 1;
       const human = i === 0 && this.opts.human;
       const s = new Soldier({ id: i, team, isBot: !human, name: human ? 'You' : team === 0 ? ally() : foe() });
       this.soldiers.push(s);
@@ -120,7 +146,7 @@ export class Match {
         s.loadout = { ...this.opts.loadout };
       } else {
         const skill = team === 0 ? this.opts.allyDifficulty || this.opts.difficulty : this.opts.difficulty;
-        this.bots.push(new BotBrain(this, s, skill, i % 3));
+        this.bots.push(new BotBrain(this, s, skill, (i % this.teamSize) % 3));
       }
     }
     this.mode = createMode(this, this.opts.modeId, this.opts.limit);

@@ -2,7 +2,7 @@
 import { dist2D } from '../core/math.js';
 
 export const MODES = [
-  { id: 'tdm', name: 'Team Deathmatch', desc: 'First team to 40 kills.', limit: 40, time: 540 },
+  { id: 'tdm', name: 'Team Deathmatch', desc: 'Race to the kill target, which grows with team size.', limit: 40, time: 540 },
   { id: 'dom', name: 'Domination', desc: 'Hold flags A, B and C. First to 200.', limit: 200, time: 600 },
   { id: 'hill', name: 'Hotzone', desc: 'Hold the moving zone. First to 120.', limit: 120, time: 480 },
   { id: 'elim', name: 'Last Squad', desc: 'One life per round. First to 5 rounds.', limit: 5, time: 90 },
@@ -26,7 +26,8 @@ function capture(match, zone, dt, seconds) {
     zone.cap = Math.max(0, zone.cap - dt / (seconds * 1.5));
     return;
   }
-  const rate = (dt / seconds) * (1 + 0.5 * (n[team] - 1));
+  // Past three on the point, extra bodies stop helping.
+  const rate = (dt / seconds) * (1 + 0.5 * (Math.min(3, n[team]) - 1));
   if (zone.capTeam !== team && zone.cap > 0) {
     zone.cap -= rate;
     return;
@@ -242,9 +243,14 @@ class Elimination extends Mode {
 
 const CLASSES = { tdm: Tdm, dom: Domination, hill: Hotzone, elim: Elimination };
 
+// Team Deathmatch is scored in kills, so its target grows with the squads.
+export function scoreLimit(def, teamSize) {
+  return def.id === 'tdm' ? Math.max(15, Math.round((def.limit * teamSize) / 15) * 5) : def.limit;
+}
+
 export function createMode(match, id, limit) {
   const def = MODES.find((m) => m.id === id) || MODES[0];
   const mode = new CLASSES[def.id](match, def);
-  if (limit) mode.limit = limit;
+  mode.limit = limit || scoreLimit(def, match.teamSize);
   return mode;
 }

@@ -1,7 +1,7 @@
 {
   "name": "renfille",
   "version": "1.0.0",
-  "description": "A 3 v 3 browser first-person shooter against bots.",
+  "description": "A browser first-person shooter against bots, from 1 v 1 to 10 v 10.",
   "scripts": {
     "build": "node tools/build.mjs",
     "test": "node --test tests/*.test.js",

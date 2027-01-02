@@ -22,7 +22,7 @@ export function scoreboardHtml(match) {
       .sort((a, b) => b.score - a.score)
       .map((s) => `<tr class="${s === me ? 'me' : ''} ${s.alive ? '' : 'dead'}"><td>${esc(s.name)}</td><td>${s.score}</td><td>${s.kills}</td><td>${s.deaths}</td><td>${s.assists}</td></tr>`)
       .join('');
-    return `<table class="team${team === (me?.team ?? 0) ? 0 : 1}"><caption><span>${title}</span><b>${match.mode.score[team]}</b></caption>
+    return `<table class="team${team === (me?.team ?? 0) ? 0 : 1}${match.teamSize > 5 ? ' crowd' : ''}"><caption><span>${title}</span><b>${match.mode.score[team]}</b></caption>
       <thead><tr><th>Operator</th><th>Score</th><th>K</th><th>D</th><th>A</th></tr></thead><tbody>${rows}</tbody></table>`;
   };
   const mine = me?.team ?? 0;
@@ -219,6 +219,7 @@ export class Hud {
     $('bar-us').style.width = `${Math.min(100, (mode.score[team] / mode.limit) * 100)}%`;
     $('bar-them').style.width = `${Math.min(100, (mode.score[1 - team] / mode.limit) * 100)}%`;
     const alive = [0, 1].map((k) => match.soldiers.filter((s) => s.team === k).map((s) => `<i class="${s.alive ? '' : 'off'}"></i>`).join(''));
+    $('top').classList.toggle('crowd', match.teamSize > 5);
     this.set('pips-us', mode.respawn ? '' : alive[team]);
     this.set('pips-them', mode.respawn ? '' : alive[1 - team]);
 

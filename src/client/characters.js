@@ -39,21 +39,26 @@ const cached = (key, make) => {
   if (!geoCache.has(key)) geoCache.set(key, make());
   return geoCache.get(key);
 };
-// Phones and the lower settings get the same soldier with fewer sides.
-let fine = true;
-export function setSoldierDetail(value) {
-  fine = value;
+// Three levels of detail: 0 close up, 1 mid range (and the best that phones and
+// the lower settings use), 2 far off. Fewer sides, then fewer small parts.
+const SMALLEST = [0, 0.034, 0.065];
+let lod = 0;
+let best = 0;
+export function setSoldierDetail(fine) {
+  best = fine ? 0 : 1;
 }
-const sides = (n) => (fine ? n : Math.max(6, Math.round(n / 2)));
-const rbox = (w, h, d, r = 0.03) => cached(`b${w},${h},${d},${r},${fine}`, () => new RoundedBoxGeometry(w, h, d, fine ? 2 : 1, Math.min(r, w / 2.2, h / 2.2, d / 2.2)));
+const sides = (n) => (lod === 0 ? n : Math.max(lod === 1 ? 6 : 4, Math.round(n / (lod === 1 ? 2 : 4))));
+const rbox = (w, h, d, r = 0.03) => cached(`b${w},${h},${d},${r},${lod}`, () => (lod === 2
+  ? new THREE.BoxGeometry(w, h, d)
+  : new RoundedBoxGeometry(w, h, d, lod === 0 ? 2 : 1, Math.min(r, w / 2.2, h / 2.2, d / 2.2))));
 // A plain block for stitching, webbing and laces.
 const chip = (w, h, d) => cached(`q${w},${h},${d}`, () => new THREE.BoxGeometry(w, h, d));
-const capsule = (r, len) => cached(`c${r},${len},${fine}`, () => new THREE.CapsuleGeometry(r, len, sides(r < 0.02 ? 3 : 7), sides(r < 0.02 ? 9 : 18)));
-const ball = (r, phi = Math.PI) => cached(`s${r},${phi},${fine}`, () => new THREE.SphereGeometry(r, sides(r < 0.04 ? 12 : 28), sides(r < 0.04 ? 8 : 18), 0, Math.PI * 2, 0, phi));
-const tube = (r1, r2, h, n = 20) => cached(`t${r1},${r2},${h},${n},${fine}`, () => new THREE.CylinderGeometry(r1, r2, h, sides(n)));
-const ring = (r, t) => cached(`r${r},${t},${fine}`, () => new THREE.TorusGeometry(r, t, sides(8), sides(32)));
+const capsule = (r, len) => cached(`c${r},${len},${lod}`, () => new THREE.CapsuleGeometry(r, len, sides(r < 0.02 ? 3 : 7), sides(r < 0.02 ? 9 : 18)));
+const ball = (r, phi = Math.PI) => cached(`s${r},${phi},${lod}`, () => new THREE.SphereGeometry(r, sides(r < 0.04 ? 12 : 28), sides(r < 0.04 ? 8 : 18), 0, Math.PI * 2, 0, phi));
+const tube = (r1, r2, h, n = 20) => cached(`t${r1},${r2},${h},${n},${lod}`, () => new THREE.CylinderGeometry(r1, r2, h, sides(n)));
+const ring = (r, t) => cached(`r${r},${t},${lod}`, () => new THREE.TorusGeometry(r, t, sides(8), sides(32)));
 // A clothed limb from y = 0 down to -len, wrinkling where the cloth gathers.
-const limb = (top, bottom, len, seed) => cached(`l${top},${bottom},${len},${seed},${fine}`, () => {
+const limb = (top, bottom, len, seed) => cached(`l${top},${bottom},${len},${seed},${lod}`, () => {
   const n = sides(36);
   const points = [new THREE.Vector2(0.001, -len - bottom * 0.6)];
   for (let i = 0; i <= n; i++) {
@@ -82,6 +87,15 @@ function painter(team) {
     skin: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.62 }),
     glow: new THREE.MeshStandardMaterial({ color: TEAM_COLORS[team], emissive: TEAM_COLORS[team], emissiveIntensity: 0.8, roughness: 0.4 }),
   };
+  // Far off, one plain material does for everything but the team patches.
+  if (lod === 2) mats.cloth = mats.gloss = mats.skin = new THREE.MeshStandardMaterial({ vertexColors: true, color: '#c4c4c4', roughness: 0.85 });
+  const size = new THREE.Vector3();
+  const small = (geo, scale) => {
+    if (!geo.boundingBox) geo.computeBoundingBox();
+    geo.boundingBox.getSize(size);
+    if (scale) size.multiply(new THREE.Vector3(...scale));
+    return Math.max(size.x, size.y, size.z) < SMALLEST[lod];
+  };
   const colored = new Map();
   const paint = (geo, color) => {
     const key = geo.uuid + color;
@@ -99,13 +113,14 @@ function painter(team) {
   // add(parent, geometry, colour or 'glow', position, rotation, scale, material)
   return (parent, geo, color, pos, rot = null, scale = null, mat = 'cloth') => {
     const glow = color === 'glow';
+    // The glowing team patches are what you aim by, so they always stay.
+    if (!glow && lod > 0 && small(geo, scale)) return;
     const m = new THREE.Mesh(glow ? geo : paint(geo, color), mats[glow ? 'glow' : color === u.skin ? 'skin' : mat]);
     m.position.set(...pos);
     if (rot) m.rotation.set(...rot);
     if (scale) m.scale.set(...scale);
     m.castShadow = true;
     parent.add(m);
-    return m;
   };
 }
 
@@ -321,12 +336,48 @@ function assemble(team) {
   return mergeByMaterial(root);
 }
 
+function template(team, level) {
+  const key = `${team}:${level}`;
+  if (!templates.has(key)) {
+    lod = level;
+    templates.set(key, assemble(team));
+    lod = 0;
+  }
+  return templates.get(key);
+}
+
+const meshesByJoint = (root) => JOINTS.map((name) => root.getObjectByName(name).children.filter((c) => c.isMesh));
+
+// One of each level for both teams, so their shaders can be built up front.
+export function soldierSamples() {
+  const group = new THREE.Group();
+  for (const team of [0, 1]) for (let level = best; level < SMALLEST.length; level++) group.add(template(team, level).clone(true));
+  return group;
+}
+
+// A stand-in for a gun that is only a few pixels long.
+const farGunGeo = new THREE.BoxGeometry(0.06, 0.09, 1);
+const farGunMat = new THREE.MeshStandardMaterial({ color: '#25282c', roughness: 0.6, metalness: 0.4 });
+function farGun(muzzle) {
+  const group = new THREE.Group();
+  const m = new THREE.Mesh(farGunGeo, farGunMat);
+  m.scale.z = Math.abs(muzzle) + 0.2;
+  m.position.set(0, 0.02, muzzle / 2 + 0.1);
+  group.add(m);
+  group.userData.muzzle = muzzle;
+  return group;
+}
+
 export class SoldierModel {
   constructor(team) {
-    const key = team + (fine ? 'f' : 'l');
-    if (!templates.has(key)) templates.set(key, assemble(team));
-    this.root = templates.get(key).clone(true);
+    this.team = team;
+    this.best = best;
+    this.lod = best;
+    this.root = template(team, best).clone(true);
     for (const name of JOINTS) this[name] = this.root.getObjectByName(name);
+    // The meshes hung on each joint, for every level used so far.
+    this.sets = [];
+    this.sets[best] = meshesByJoint(this.root);
     this.legL = { hip: this.hipL, knee: this.kneeL };
     this.legR = { hip: this.hipR, knee: this.kneeR };
     this.guns = new Map();
@@ -341,13 +392,27 @@ export class SoldierModel {
     this.seed = Math.random() * 6;
   }
 
+  // Swaps the meshes on the same skeleton, so the pose carries over.
+  setLod(level) {
+    level = Math.max(level, this.best);
+    if (level === this.lod) return;
+    this.sets[level] ||= meshesByJoint(template(this.team, level).clone(true));
+    JOINTS.forEach((name, i) => {
+      for (const m of this.sets[this.lod][i]) this[name].remove(m);
+      for (const m of this.sets[level][i]) this[name].add(m);
+    });
+    this.lod = level;
+  }
+
   setWeapon(id, attach = {}) {
-    const key = id + Object.values(attach).join();
+    const far = this.lod === 2 && id !== 'knife';
+    const key = id + Object.values(attach).join() + far;
     if (this.weaponKey === key) return;
     this.weaponKey = key;
     if (this.gun) this.gunMount.remove(this.gun);
     if (!this.guns.has(key)) {
-      const g = buildGun(id, attach, true);
+      let g = buildGun(id, attach, true);
+      if (far) g = farGun(g.userData.muzzle ?? -0.5);
       g.traverse((o) => (o.castShadow = true));
       this.guns.set(key, g);
     }

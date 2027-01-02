@@ -3,7 +3,9 @@ import { Match, loadLevel } from '../sim/match.js';
 import { MODES } from '../sim/modes.js';
 import { clamp, damp, lerp, wrapAngle, anglesTo, dist3 } from '../core/math.js';
 import { buildLevel } from './scene.js';
-import { SoldierModel, setSoldierDetail, Corpse } from './characters.js';
+import { SoldierModel, setSoldierDetail, soldierSamples, Corpse } from './characters.js';
+import { Visibility } from './visibility.js';
+import { PRIMARIES } from '../sim/weapons.js';
 import { Viewmodel } from './viewmodel.js';
 import { Effects } from './effects.js';
 import { ParticleSim } from './particles.js';
@@ -62,6 +64,10 @@ class Game {
     this.fpsT = 0;
     this.clock = 0;
     this.autoLevel = clamp(store.autoLevel ?? 3, 0, 3);
+    this.sight = new Visibility();
+    // Lowered on the fly when frames run slow.
+    this.renderScale = 1;
+    this.frameCount = 0;
     this.tune = { t: 0, frames: 0, wait: 3 };
     this.damageFx = 0;
     this.motion = { x: 0, y: 0, yaw: 0, pitch: 0 };
@@ -186,10 +192,10 @@ class Game {
 
   applySettings(key) {
     this.audio.applyVolumes();
+    if (key === 'dynamicRes') this.renderScale = 1;
     if (key === 'quality') {
       const q = this.quality();
-      const dpr = window.devicePixelRatio || 1;
-      this.renderer.setPixelRatio(q === 'low' ? Math.min(1, dpr) * 0.75 : q === 'medium' ? 1 : Math.min(q === 'ultra' ? 1.75 : 1.5, dpr));
+      this.renderScale = 1;
       this.renderer.shadowMap.enabled = q !== 'low';
       if (this.level) {
         this.level.sun.castShadow = q !== 'low';
@@ -212,8 +218,20 @@ class Game {
     this.resize();
   }
 
+  // Pixels drawn per screen point: the display's own density, limited so that a
+  // very large monitor does not ask more than the graphics level can fill.
+  pixelRatio() {
+    const q = this.quality();
+    const dpr = window.devicePixelRatio || 1;
+    const dense = q === 'low' ? Math.min(1, dpr) * 0.75 : q === 'medium' ? 1 : Math.min(q === 'ultra' ? 1.75 : 1.5, dpr);
+    const budget = { low: 1.2e6, medium: 2.1e6, high: 3.7e6, ultra: 8.4e6 }[q];
+    return Math.min(dense, Math.sqrt(budget / Math.max(1, window.innerWidth * window.innerHeight)));
+  }
+
   autoTune(dt) {
-    if (store.settings.quality !== 'auto' || this.state !== 'playing' || document.hidden || this.autoLevel <= 0) return;
+    const dynamic = store.settings.dynamicRes;
+    const stepDown = store.settings.quality === 'auto' && this.autoLevel > 0;
+    if ((!dynamic && !stepDown) || this.state !== 'playing' || document.hidden) return;
     // Loading stutters say nothing about how fast the machine draws.
     if (this.tune.wait > 0) {
       this.tune.wait -= dt;
@@ -221,10 +239,19 @@ class Game {
     }
     this.tune.t += dt;
     this.tune.frames++;
-    if (this.tune.t < 4) return;
+    if (this.tune.t < 2.5) return;
     const fps = this.tune.frames / this.tune.t;
     this.tune = { t: 0, frames: 0, wait: 0 };
-    if (fps < 48) {
+    // Fewer pixels first; only then a lower graphics level.
+    if (dynamic && fps < 50 && this.renderScale > 0.65) {
+      this.renderScale = Math.max(0.65, this.renderScale - 0.12);
+      this.resize();
+      this.tune.wait = 1;
+    } else if (dynamic && fps > 57 && this.renderScale < 1) {
+      this.renderScale = Math.min(1, this.renderScale + 0.06);
+      this.resize();
+      this.tune.wait = 1;
+    } else if (stepDown && fps < 48) {
       this.autoLevel--;
       store.autoLevel = this.autoLevel;
       save();
@@ -236,6 +263,7 @@ class Game {
   resize() {
     const w = window.innerWidth;
     const h = window.innerHeight;
+    this.renderer.setPixelRatio(this.pixelRatio() * this.renderScale);
     this.renderer.setSize(w, h, false);
     this.post?.setSize();
     this.camera.aspect = w / h;
@@ -265,7 +293,13 @@ class Game {
   textureTier() {
     const q = this.quality();
     if (this.touch || q === 'low' || q === 'medium') return '1k';
-    return store.settings.quality === 'ultra' ? '4k' : '2k';
+    // Match the monitor: how many texels a 3 m surface shows from arm's length
+    // and a bit, filling this screen.
+    const height = Math.max(window.innerHeight, window.screen?.height || 0) * this.pixelRatio();
+    const texels = height / Math.tan((this.baseFov() * Math.PI) / 360);
+    if (texels <= 1400) return '1k';
+    const roomy = this.renderer.capabilities.maxTextureSize >= 8192 && (navigator.deviceMemory || 8) >= 8;
+    return texels > 2800 && q === 'ultra' && (store.settings.quality === 'ultra' || roomy) ? '4k' : '2k';
   }
 
   // Fetches the photographed assets for a map, with a progress bar.
@@ -360,7 +394,9 @@ class Game {
     this.post?.setLevel(this.level, match.map, this.effects.lights);
     this.makeParticles();
     for (const m of this.models) this.scene.remove(m.root);
-    setSoldierDetail(this.textureTier() !== '1k');
+    const q = this.quality();
+    setSoldierDetail(!this.touch && q !== 'low' && q !== 'medium');
+    this.sight.setMap(match.map, match.world);
     for (const c of this.corpses) this.scene.remove(c.group);
     this.corpses = [];
     this.models = match.soldiers.map((s) => {
@@ -374,7 +410,10 @@ class Game {
     this.self = match.player ? new SoldierModel(match.player.team) : null;
     if (this.self) this.scene.add(this.self.root);
     this.selfKey = null;
+    const samples = soldierSamples();
+    this.scene.add(samples);
     this.precompile();
+    this.scene.remove(samples);
     this.acc = 0;
     this.shake = 0;
   }
@@ -411,6 +450,7 @@ class Game {
       mapId: c.map, mapSeed: c.mapSeed, modeId: c.mode, difficulty: c.difficulty,
       allyDifficulty: c.ally === 'match' ? null : c.ally,
       loadout: this.loadout(c),
+      teamSize: c.teamSize,
       seed: overrides.seed ?? ((Math.random() * 1e9) | 0),
       limit: overrides.limit || 0,
     });
@@ -432,7 +472,9 @@ class Game {
     this.stats = { headshots: 0, bestStreak: 0 };
     this.audio.startAmbient(match.map.theme);
     const mode = MODES.find((m) => m.id === c.mode);
-    this.hud.banner(mode.name, mode.desc, '', 3);
+    const n = match.teamSize;
+    const goal = mode.id === 'tdm' ? `First to ${match.mode.limit} kills.` : mode.desc;
+    this.hud.banner(mode.name, `${n} v ${n} · ${goal}`, '', 3);
     this.countdown = 4;
     this.input.requireLock = !this.noLock;
     this.lock();
@@ -503,6 +545,12 @@ class Game {
       return v.applyMatrix4(this.camera.matrixWorld);
     }
     return this.models[soldier.id].muzzleWorld(new THREE.Vector3());
+  }
+
+  // Whether an effect at `p` is worth making: on screen, or right beside you.
+  shows(p, range) {
+    const d = dist3(p, this.camera.position);
+    return d < 6 || (d < range && this.sight.inView(p.x, p.y, p.z, 1.5));
   }
 
   muffled(at) {
@@ -576,7 +624,8 @@ class Game {
     const sound = (name, soldier, volume = 1) => {
       if ((!live && this.state !== 'ended') || this.replay) return;
       if (soldier === viewer) this.audio.play(name, { volume });
-      else {
+      // Gunshots carry; footsteps and handling noise across the map are lost.
+      else if (PRIMARIES.includes(name) || name === 'pike' || name === 'quiet' || dist3(soldier.pos, this.camera.position) < 32) {
         const at = soldier.eye();
         this.audio.play(name, { at, volume, muffled: this.muffled(at) });
       }
@@ -602,19 +651,21 @@ class Game {
           if (own) this.viewmodel.fired(s.weapon.def);
           else {
             this.models[s.id].recoil = 1;
-            if (!e.quiet) {
+            if (!e.quiet && this.shows(muzzle, 40)) {
               fx.sprite(fx.flashTex, muzzle, { size: 0.45, life: 0.05, additive: true });
               fx.light(muzzle, '#ffb860', 12, 0.07);
             }
           }
-          fx.casing(
-            own ? { x: muzzle.x, y: muzzle.y - 0.03, z: muzzle.z } : muzzle,
-            { x: Math.cos(s.yaw), z: -Math.sin(s.yaw) },
-          );
+          if (own || this.shows(muzzle, 14)) {
+            fx.casing(
+              own ? { x: muzzle.x, y: muzzle.y - 0.03, z: muzzle.z } : muzzle,
+              { x: Math.cos(s.yaw), z: -Math.sin(s.yaw) },
+            );
+          }
           for (let i = 0; i < e.ends.length; i++) {
             const end = e.ends[i];
             if (i < 3) fx.tracer(muzzle, end, me && s.team !== me.team ? '#ff9a6a' : '#ffe09a');
-            if (!end.flesh && end.normal) fx.impact(end, end.normal, end.mat);
+            if (!end.flesh && end.normal && this.shows(end, 45)) fx.impact(end, end.normal, end.mat);
           }
           if (me && s.team !== me.team) {
             if (!e.quiet && s.perk !== 'ghost') this.hud.ping(s.id);
@@ -633,7 +684,7 @@ class Game {
           break;
         }
         case 'hit': {
-          if (e.at && e.victim !== viewer && !this.replay) fx.blood(e.at, e.from);
+          if (e.at && e.victim !== viewer && !this.replay && this.shows(e.at, 45)) fx.blood(e.at, e.from);
           if (me && e.attacker === me && e.victim !== me) {
             this.hud.hitmarker(e.killed, e.headshot);
             this.audio.play(e.headshot ? 'head' : 'hit', { volume: 0.7 });
@@ -650,10 +701,8 @@ class Game {
           const model = this.models[e.victim.id];
           if (e.victim !== me) {
             const p = e.victim.pos;
-            const corpse = new Corpse(model, e.from ? { x: p.x - e.from.x, z: p.z - e.from.z } : null);
+            const corpse = this.addCorpse(model, e.from ? { x: p.x - e.from.x, z: p.z - e.from.z } : null, this.corpses);
             corpse.group.visible = !this.replay;
-            this.scene.add(corpse.group);
-            this.corpses.push(corpse);
           }
           if (!me) break;
           this.hud.feed(e, me);
@@ -1022,22 +1071,58 @@ class Game {
     }
   }
 
+  // Draws a soldier only if they can be seen, in as much detail as the pixels
+  // they cover call for.
+  cull(model, s, dt, perMetre) {
+    const p = model.root.position;
+    const d = Math.max(0.5, this.sight.eye.distanceTo(p));
+    const seen = this.sight.soldier(p, s.height, s.yaw);
+    // Held for a moment, so nobody flickers at the edge of cover.
+    model.seenT = seen ? 0.25 : (model.seenT || 0) - dt;
+    // Close by they stay even when hidden, for the shadow they throw.
+    const draw = model.seenT > 0 || d < 11;
+    if (draw && !model.root.parent) this.scene.add(model.root);
+    else if (!draw && model.root.parent) this.scene.remove(model.root);
+    const pixels = (1.8 * perMetre) / d;
+    const keep = (level) => (model.lod <= level ? 0.85 : 1);
+    let level = model.seenT <= 0 ? 2 : pixels > 300 * keep(0) ? 0 : pixels > 90 * keep(1) ? 1 : 2;
+    // A crowd up close shares a few full-detail bodies.
+    if (level === 0 && ++this.closeUp > 4) level = 1;
+    if (level !== model.lod) {
+      model.setLod(level);
+      if (s.weapon.def) model.setWeapon(s.meleeT > 0 ? 'knife' : s.weapon.def.id, s.meleeT > 0 ? {} : s.weapon.def.attach);
+    }
+  }
+
+  addCorpse(model, away, list) {
+    // A body may be walked up to later, so it gets a middling level of detail.
+    model.setLod(1);
+    const corpse = new Corpse(model, away);
+    this.scene.add(corpse.group);
+    list.push(corpse);
+    if (list.length > 10) this.scene.remove(list.shift().group);
+    return corpse;
+  }
+
   updateModels(dt, alpha) {
     const m = this.match;
     this.updateSelf(dt, alpha);
+    this.sight.look(this.camera);
+    // Screen pixels covered by one metre seen from one metre away.
+    const perMetre = this.renderer.domElement.height / (2 * Math.tan((this.camera.fov * Math.PI) / 360));
+    this.closeUp = 0;
     if (this.replay) {
       const rate = dt * this.replay.speed;
       for (const g of this.replay.ghosts) {
         const model = this.models[g.id];
         const wasAlive = model.root.visible;
         model.root.visible = g.alive && g.id !== this.replay.killer;
-        if (g.alive) model.update(g, g.pos, rate);
-        else if (wasAlive && g.id === this.replayVictim) {
+        if (g.alive) {
+          model.update(g, g.pos, rate);
+          if (model.root.visible) this.cull(model, g, rate, perMetre);
+        } else if (wasAlive && g.id === this.replayVictim) {
           const k = this.replay.ghosts[this.replay.killer].pos;
-          const corpse = new Corpse(model, { x: g.pos.x - k.x, z: g.pos.z - k.z });
-          corpse.group.visible = true;
-          this.scene.add(corpse.group);
-          this.replayCorpses.push(corpse);
+          this.addCorpse(model, { x: g.pos.x - k.x, z: g.pos.z - k.z }, this.replayCorpses).group.visible = true;
         }
       }
       for (const c of this.replayCorpses) c.update(rate);
@@ -1049,6 +1134,7 @@ class Game {
       if (!s.alive) continue;
       const q = this.prevPos[i];
       model.update(s, { x: lerp(q.x, s.pos.x, alpha), y: lerp(q.y, s.pos.y, alpha), z: lerp(q.z, s.pos.z, alpha) }, dt);
+      if (model.root.visible) this.cull(model, s, dt, perMetre);
     }
     this.corpses = this.corpses.filter((c) => {
       const keep = c.update(dt);
@@ -1173,6 +1259,12 @@ class Game {
     const r = this.renderer;
     const overlay = this.showGun ? this.viewmodel.scene : null;
     const q = this.quality();
+    // Sun shadows are redrawn every other frame, unless there is time to spare.
+    const shadow = this.level?.sun.shadow;
+    if (shadow) {
+      shadow.autoUpdate = q === 'ultra' && this.fps >= 55;
+      shadow.needsUpdate = !shadow.map || this.frameCount++ % 2 === 0;
+    }
     this.level?.mirrors.render(r, this.scene, this.camera, q === 'ultra' ? 0.75 : q === 'high' ? 0.5 : 0);
     if (this.post) {
       const me = this.me;
