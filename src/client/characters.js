@@ -660,10 +660,10 @@ export class SoldierModel {
 const SIDEWAYS = new THREE.Vector3(1, 0, 0);
 
 export class Corpse {
-  constructor(model, away) {
+  constructor(model, away, level = 1) {
     // A body may be walked up to later, so it gets a middling level of detail.
     const { root, skeleton } = skeletonOf(model.team);
-    dress(root, skeleton, model.team, Math.max(1, model.best));
+    dress(root, skeleton, model.team, Math.max(level, model.best));
     this.group = root;
     this.skeleton = skeleton;
     root.position.copy(model.root.position);

@@ -1282,8 +1282,10 @@ class Game {
     if (tiny) return;
     const keep = (level) => (model.lod <= level ? 0.85 : 1);
     let level = model.seenT <= 0 ? 2 : pixels > 300 * keep(0) ? 0 : pixels > 90 * keep(1) ? 1 : 2;
-    // A crowd up close shares a few full-detail bodies.
+    // A crowd up close shares a few full-detail bodies. In a very large battle
+    // most of them make do with the simplest of the three.
     if (level === 0 && ++this.closeUp > 4) level = 1;
+    if (level < 2 && this.match.teamSize > 25 && d > 5 && ++this.midway > 6) level = 2;
     if (level !== model.lod) {
       model.setLod(level);
       if (s.weapon.def) model.setWeapon(s.meleeT > 0 ? 'knife' : s.weapon.def.id, s.meleeT > 0 ? {} : s.weapon.def.attach);
@@ -1316,11 +1318,13 @@ class Game {
   }
 
   addCorpse(model, away, list) {
-    const corpse = new Corpse(model, this.fallWay(model, away));
+    // Where hundreds fall, bodies are fewer and simpler.
+    const huge = this.match.teamSize > 25;
+    const corpse = new Corpse(model, this.fallWay(model, away), huge ? 2 : 1);
     this.scene.add(corpse.group);
     shade(corpse.group);
     list.push(corpse);
-    if (list.length > (this.match.map.big ? 18 : 10)) this.removeCorpse(list.shift());
+    if (list.length > (huge ? 8 : this.match.map.big ? 18 : 10)) this.removeCorpse(list.shift());
     return corpse;
   }
 
@@ -1335,7 +1339,8 @@ class Game {
     for (const s of soldiers) if (s.alive && s !== this.viewer) near.push((s.pos.x - eye.x) ** 2 + (s.pos.z - eye.z) ** 2);
     if (near.length <= budget) return Infinity;
     near.sort((a, b) => a - b);
-    return Math.max(12, Math.sqrt(near[budget]));
+    // Never so tight that someone at arm's length turns into blocks.
+    return Math.max(8, Math.sqrt(near[budget]));
   }
 
   updateModels(dt, alpha) {
@@ -1345,6 +1350,7 @@ class Game {
     // Screen pixels covered by one metre seen from one metre away.
     const perMetre = this.renderer.domElement.height / (2 * Math.tan((this.camera.fov * Math.PI) / 360));
     this.closeUp = 0;
+    this.midway = 0;
     for (const crowd of this.crowds) crowd.clear();
     this.fullRange = this.detailRange();
     if (this.replay) {

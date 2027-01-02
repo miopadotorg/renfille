@@ -11,7 +11,8 @@ const TURN = 2.39996;
 // A follower's own place round `at`, further out the bigger the squad is.
 export function slot(match, s, at) {
   const k = Math.floor((s.id % match.teamSize) / match.command.squads);
-  const r = 2 + 2 * Math.sqrt(k);
+  // A very large squad spreads wider, so its commander is not walled in.
+  const r = 2 + (match.teamSize > 60 ? 3.5 : 2) * Math.sqrt(k);
   const a = k * TURN + s.squad * 2;
   return { x: at.x + Math.cos(a) * r, y: at.y, z: at.z + Math.sin(a) * r };
 }

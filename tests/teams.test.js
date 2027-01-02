@@ -11,7 +11,7 @@ const run = (match, seconds) => {
   }
 };
 
-test('every map has room for ten a side', () => {
+test('every map has room for a full side', () => {
   for (const { id } of MAP_LIST) {
     for (const seed of [1, 7, 999]) {
       const { map, world, nav } = loadLevel(id, seed);
@@ -37,7 +37,9 @@ test('team size can be fixed or random', () => {
   assert.equal(new Match({ teamSize: '4' }).soldiers.length, 8);
   const sizes = new Set();
   for (let seed = 1; seed <= 200; seed++) sizes.add(new Match({ teamSize: 'random', seed }).teamSize);
-  assert.deepEqual([...sizes].sort((a, b) => a - b), Array.from({ length: MAX_TEAM }, (_, i) => i + 1));
+  assert.ok(sizes.size > MAX_TEAM * 0.8, `only ${sizes.size} different sizes`);
+  assert.ok([...sizes].every((n) => n >= 1 && n <= MAX_TEAM));
+  assert.equal(new Match({ teamSize: 999, human: false }).teamSize, MAX_TEAM);
 });
 
 test('the deathmatch target grows with the teams', () => {
@@ -47,13 +49,22 @@ test('the deathmatch target grows with the teams', () => {
   assert.equal(limit(10), 135);
 });
 
-test('every mode plays at one a side and at ten a side', () => {
+test('every mode plays at one a side and at fifty a side', () => {
   for (const { id } of MODES) {
-    for (const teamSize of [1, 10]) {
+    for (const teamSize of [1, MAX_TEAM]) {
       const match = new Match({ modeId: id, teamSize, human: false, seed: 4 });
       run(match, 90);
       const kills = match.soldiers.reduce((a, s) => a + s.kills, 0);
       assert.ok(kills > 0, `${id} ${teamSize}: nobody fought`);
     }
   }
+});
+
+test('the open world takes two hundred and fifty a side, with names for all', () => {
+  const match = new Match({ mapId: 'openworld', teamSize: 250, drop: true, human: false });
+  assert.equal(match.soldiers.length, 500);
+  assert.equal(new Set(match.soldiers.map((s) => s.name)).size, 500);
+  assert.equal(match.command.squad(0, 0).length, 84);
+  run(match, 20);
+  assert.ok(match.soldiers.filter((s) => s.alive && !s.air).length > 400);
 });

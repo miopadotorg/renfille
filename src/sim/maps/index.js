@@ -14,5 +14,5 @@ export const MAP_LIST = [
   { id: 'whiteout', name: 'Whiteout', desc: 'Arctic relay station. Long sight lines.' },
   { id: 'wildlands', name: 'Wildlands', desc: 'Hills from every seed: dunes, tundra or moor.' },
   { id: 'random', name: 'Random', desc: 'A new arena from every seed.' },
-  { id: 'openworld', name: 'Open World', desc: 'A whole district from every seed. Up to 125 v 125.', maxTeam: 125 },
+  { id: 'openworld', name: 'Open World', desc: 'A whole district from every seed. Up to 250 v 250.', maxTeam: 250 },
 ];

@@ -43,6 +43,8 @@ export class BotBrain {
 
   reset() {
     this.memory = new Map();
+    this.lead = null;
+    this.leadUntil = 0;
     this.target = null;
     this.path = null;
     // A route asked of a worker before this is no longer wanted.
@@ -136,7 +138,13 @@ export class BotBrain {
     const eye = s.eye();
     // In a crowd only the nearest few in view are looked at closely.
     const near = match.crowded ? this.nearest(8) : null;
-    for (const e of match.soldiers) {
+    // There, only those and the ones already in mind are gone over at all.
+    let watch = match.soldiers;
+    if (near) {
+      watch = near.slice();
+      for (const m of this.memory.values()) if (!near.includes(m.enemy)) watch.push(m.enemy);
+    }
+    for (const e of watch) {
       if (e.team === s.team) continue;
       if (!e.alive || e.air) {
         this.memory.delete(e.id);
@@ -146,7 +154,7 @@ export class BotBrain {
       if (near && !near.includes(e)) {
         const old = this.memory.get(e.id);
         if (!old) continue;
-        if (match.time - old.known > 12) {
+        if (match.time - old.known > (match.thinned ? 5 : 12)) {
           this.memory.delete(e.id);
           continue;
         }
@@ -196,6 +204,8 @@ export class BotBrain {
         }
         for (const ally of match.bots) {
           if (ally === this || ally.soldier.team !== s.team || !ally.soldier.alive) continue;
+          // In a very large battle it stays within the squad.
+          if (match.thinned && ally.soldier.squad !== s.squad) continue;
           // Across a big map, word only reaches those nearby.
           if (match.map.big && dist2D(ally.soldier.pos, s.pos) > 45) continue;
           const am = ally.mem(e);
@@ -223,8 +233,8 @@ export class BotBrain {
     const found = [];
     const far = [];
     const view = skill.view * skill.view;
-    for (const e of this.match.soldiers) {
-      if (e.team === s.team || !e.alive || e.air) continue;
+    for (const e of this.match.crowd.up[1 - s.team]) {
+      if (!e.alive || e.air) continue;
       const dx = e.pos.x - s.pos.x;
       const dz = e.pos.z - s.pos.z;
       const d = dx * dx + dz * dz;
@@ -302,17 +312,22 @@ export class BotBrain {
 
   // Most recent enemy position worth investigating.
   bestLead(maxAge) {
+    const { time, thinned } = this.match;
+    // With hundreds about, the answer is kept for a moment.
+    if (thinned && this.leadUntil > time && this.lead?.enemy.alive && time - this.lead.known <= maxAge) return this.lead;
     let best = null;
     let bestScore = -Infinity;
     for (const m of this.memory.values()) {
-      const age = this.match.time - m.known;
-      if (!m.enemy.alive || age > maxAge) continue;
+      const age = time - m.known;
+      if (!m.enemy.alive || age > maxAge || -age * 4 <= bestScore) continue;
       const score = -age * 4 - dist2D(this.soldier.pos, m.pos) * 0.5;
       if (score > bestScore) {
         bestScore = score;
         best = m;
       }
     }
+    this.lead = best;
+    this.leadUntil = time + 0.3;
     return best;
   }
 
@@ -847,18 +862,19 @@ export class BotBrain {
     }
 
     // Keep a little space from squadmates.
-    for (const o of match.soldiers) {
-      if (o === s || o.team !== s.team || !o.alive) continue;
+    match.crowd.around(s.pos.x, s.pos.z, (id) => {
+      const o = match.soldiers[id];
+      if (o === s || o.team !== s.team || !o.alive) return;
       const dx = s.pos.x - o.pos.x;
-      if (dx > 1.1 || dx < -1.1) continue;
+      if (dx > 1.1 || dx < -1.1) return;
       const dz = s.pos.z - o.pos.z;
-      if (dz > 1.1 || dz < -1.1) continue;
+      if (dz > 1.1 || dz < -1.1) return;
       const d = Math.hypot(dx, dz);
       if (d < 1.1 && d > 0.01 && this.canStep(dx / d, dz / d)) {
         this.wish.x += (dx / d) * (1.1 - d);
         this.wish.z += (dz / d) * (1.1 - d);
       }
-    }
+    });
 
     const sin = Math.sin(this.yaw);
     const cos = Math.cos(this.yaw);

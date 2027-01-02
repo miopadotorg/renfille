@@ -673,7 +673,8 @@ export class Hud {
     for (const s of match.soldiers) {
       if (s === viewer || s.team !== team || !s.alive || (s.air && !s.air.out)) continue;
       // In a big squad only those close by are named.
-      if (match.teamSize > 10 && dist3(viewer.pos, s.pos) > 30) continue;
+      // Among hundreds, closer still, bar the commanders.
+      if (match.teamSize > 10 && dist3(viewer.pos, s.pos) > (match.teamSize > 60 && !match.command.leads(s) ? 12 : 30)) continue;
       const p = this.project(camera, s.pos.x, s.pos.y + s.height + 0.35, s.pos.z);
       if (p.behind) continue;
       // Whether a wall is in the way is looked into a few times a second.

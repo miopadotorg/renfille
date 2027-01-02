@@ -1,6 +1,6 @@
 // A whole district from one seed: a village in the middle, walled outposts,
 // farms, woods, rocks and ruins across 230 x 300 m of rolling ground, for up to
-// 125 a side. The two halves are the same turned 180°.
+// 250 a side. The two halves are the same turned 180°.
 import { createMap } from '../mapkit.js';
 import { Terrain, makeNoise, levelGround } from '../terrain.js';
 import { makeRng } from '../../core/math.js';
@@ -75,7 +75,7 @@ function layout(seed, biomeId) {
     seed,
     terrain,
     big: true,
-    maxTeam: 125,
+    maxTeam: 250,
     navCell: 1.2,
     meshCell: 1,
     tile: 30,
@@ -263,9 +263,9 @@ function layout(seed, biomeId) {
       }
     }
 
-    // Where the squads start: room for 125 in ranks.
-    for (const z of [128, 131.5, 135, 138.5, 142]) {
-      for (let x = -37.5; x <= 38; x += 3) k.spawn(x, z, 0, ground(x, z));
+    // Where the squads start: room for 250 in ranks.
+    for (const z of [121, 124.5, 128, 131.5, 135, 138.5, 142, 145.5]) {
+      for (let x = -48; x <= 48; x += 3) k.spawn(x, z, 0, ground(x, z));
     }
   });
 

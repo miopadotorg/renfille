@@ -47,7 +47,10 @@ export class Territory {
     this.version = 1;
 
     const centre = (list) => list.reduce((a, p) => ({ x: a.x + p.x / list.length, z: a.z + p.z / list.length }), { x: 0, z: 0 });
-    this.home = [centre(map.spawns[0]), centre(map.spawns[1])];
+    // On an arena the first few spawn points are the ones its maker chose. The
+    // rest are added for big teams and must not tilt the line between the halves.
+    const chosen = (list) => (map.big ? list : list.slice(0, 10));
+    this.home = [centre(chosen(map.spawns[0])), centre(chosen(map.spawns[1]))];
     const [a, b] = this.home;
     for (let i = 0; i < size; i++) {
       const p = this.centreOf(i);
@@ -265,18 +268,21 @@ export class Territory {
   meet(dt) {
     if (this.battles.length || (this.autoWait -= dt) > 0) return;
     this.autoWait = 1;
-    const alive = this.match.soldiers.filter((s) => s.alive && !s.air);
+    const [ours, theirs] = this.match.crowd.up;
+    const within = (list, p) => list.filter((o) => (o.pos.x - p.x) ** 2 + (o.pos.z - p.z) ** 2 < MEET * MEET);
+    // In a very large battle a sample of places is enough.
+    const step = this.match.thinned ? 5 : 1;
     const need = clamp(Math.round(this.match.teamSize / 10), 1, 4);
     let best = null;
     let most = need - 1;
-    for (const s of alive) {
-      if (s.team !== 0) continue;
-      const near = alive.filter((o) => Math.hypot(o.pos.x - s.pos.x, o.pos.z - s.pos.z) < MEET);
-      const foes = near.filter((o) => o.team === 1).length;
-      const heat = Math.min(foes, near.length - foes);
+    for (let i = 0; i < ours.length; i += step) {
+      const foes = within(theirs, ours[i].pos);
+      if (foes.length <= most) continue;
+      const friends = within(ours, ours[i].pos);
+      const heat = Math.min(foes.length, friends.length);
       if (heat > most) {
         most = heat;
-        best = near;
+        best = friends.concat(foes);
       }
     }
     if (!best) return;

@@ -11,6 +11,7 @@ import { BotBrain } from './bot.js';
 import { createMode } from './modes.js';
 import { Territory } from './territory.js';
 import { Command, slot } from './command.js';
+import { Crowding } from './crowd.js';
 import { PLAN_TIME, READY_TIME, WAIT_TIME, flightPath, landingSpot, chooseSpot, jump, hop, fall } from './drop.js';
 import { damageAt, fitWeapon, GRENADE, TACTICALS, MELEE, PRIMARIES, ATTACHMENTS, PERKS } from './weapons.js';
 
@@ -21,8 +22,8 @@ export const STREAKS = [
 ];
 
 // Soldiers a side: the usual limit, and the most any map takes.
-export const MAX_TEAM = 10;
-export const BIG_TEAM = 125;
+export const MAX_TEAM = 50;
+export const BIG_TEAM = 250;
 const ALLY_NAMES = ['Rook', 'Sable', 'Juno', 'Wren', 'Dakota', 'Nilam', 'Kestrel', 'Tala', 'Mosi', 'Arjun', 'Ira', 'Piper', 'Bayu', 'Ciro', 'Dune', 'Ember', 'Fajar', 'Galen', 'Hana', 'Ines', 'Jarek', 'Kito', 'Lumi', 'Mara', 'Nadi', 'Orin', 'Putri', 'Quill', 'Ravi', 'Sari', 'Teo', 'Umi', 'Vida', 'Wira', 'Xan', 'Yara', 'Zeno', 'Asa', 'Bodhi', 'Cleo', 'Dario', 'Elan', 'Faro', 'Gita', 'Hollis', 'Indra', 'Jude', 'Kaia', 'Lio', 'Miro', 'Nyla', 'Oto'];
 const ENEMY_NAMES = ['Flint', 'Marrow', 'Vex', 'Hollow', 'Grit', 'Cinder', 'Shard', 'Brack', 'Nox', 'Talon', 'Ruin', 'Mire', 'Ash', 'Bane', 'Crag', 'Dirge', 'Echo', 'Fang', 'Gaunt', 'Husk', 'Iron', 'Jackal', 'Knell', 'Lurch', 'Murk', 'Nettle', 'Omen', 'Pyre', 'Quarry', 'Rust', 'Scorn', 'Thorn', 'Umber', 'Vile', 'Wraith', 'Yoke', 'Zinc', 'Adder', 'Blight', 'Coil', 'Dross', 'Cobalt', 'Frost', 'Gloom', 'Havoc', 'Ichor', 'Jinx', 'Kite', 'Lash', 'Maul', 'Null', 'Onyx'];
 const RESPAWN = 3.8;
@@ -198,6 +199,7 @@ export class Match {
     // What a person has told their squad to do: 'follow' or 'hold'.
     this.order = 'follow';
     this.command = new Command(this);
+    this.crowd = new Crowding(this.map, this.soldiers.length);
     this.territory = new Territory(this);
     this.startRound();
   }
@@ -228,6 +230,7 @@ export class Match {
     for (const b of this.bots) b.reset();
     this.command.reset();
     if (this.opts.drop) this.boardPlane();
+    this.crowd.fill(this.soldiers);
     this.events.push({ type: 'roundStart', round: this.mode.round || 1 });
   }
 
@@ -321,6 +324,7 @@ export class Match {
     this.ticks++;
     // Routes that may be asked for this tick on a big map. Workers take more.
     this.pathBudget = this.senses ? 12 : this.thinned ? 2 : 3;
+    this.crowd.fill(this.soldiers);
 
     for (const s of this.soldiers) {
       if (!s.alive) continue;
