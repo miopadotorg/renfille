@@ -4,7 +4,7 @@ const BUTTONS = [
   ['fire', 'Fire'], ['ads', 'Aim'], ['jump', 'Jump'], ['crouch', 'Duck'], ['reload', 'Load'],
   ['swap', 'Swap'], ['grenade', 'Frag'], ['tactical', 'Tac'], ['melee', 'Knife'], ['use', 'Take'],
 ];
-const TAPS = [['pause', 'II'], ['order', 'Squad'], ['score', 'Score'], ['fire2', 'Fire']];
+const TAPS = [['pause', 'II'], ['order', 'Squad'], ['score', 'Score'], ['map', 'Map'], ['fire2', 'Fire']];
 const HOLD_STICK = 58;
 
 export const isTouchDevice = () =>
@@ -56,7 +56,7 @@ export class TouchControls {
     const button = e.target.closest?.('[data-touch]');
     if (button) {
       const id = button.dataset.touch;
-      if (id === 'pause' || id === 'order') return this.input.onAction(id);
+      if (id === 'pause' || id === 'order' || id === 'map') return this.input.onAction(id);
       if (id === 'score') {
         this.input.keys.add('Tab');
         this.pointers.set(e.pointerId, { kind: 'score' });

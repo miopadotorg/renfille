@@ -50,7 +50,8 @@ class Mode {
     this.def = def;
     this.limit = def.limit;
     this.score = [0, 0];
-    this.timeLeft = def.time;
+    this.time = def.time * (match.map.timeScale || 1);
+    this.timeLeft = this.time;
     this.zones = [];
     this.respawn = true;
   }
@@ -217,7 +218,7 @@ class Elimination extends Mode {
     this.round++;
     this.overtime = false;
     this.zones = [];
-    this.timeLeft = this.def.time;
+    this.timeLeft = this.time;
     this.match.startRound();
   }
 
@@ -231,10 +232,12 @@ class Elimination extends Mode {
     this.rally ||= [null, null];
     const r = this.rally[team];
     const now = this.match.time;
-    if (!r || r.round !== this.round || now > r.until || dist2D(bot.soldier.pos, r.point) < 2.5) {
-      const spots = this.match.map.hotspots;
+    const big = this.match.map.big;
+    if (!r || r.round !== this.round || now > r.until || dist2D(bot.soldier.pos, r.point) < (big ? 8 : 2.5)) {
+      // On a big map the squads head for the middle, or they would never meet.
+      const spots = this.match.map.core || this.match.map.hotspots;
       const point = spots[this.match.rng.int(spots.length)];
-      this.rally[team] = { point, round: this.round, until: now + 14 };
+      this.rally[team] = { point, round: this.round, until: now + (big ? 30 : 14) };
     }
     const p = this.rally[team].point;
     return { x: p.x, y: p.y, z: p.z, r: 2.5, kind: 'patrol' };

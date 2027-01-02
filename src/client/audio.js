@@ -169,7 +169,12 @@ export class Audio {
   play(name, { at = null, volume = 1, rate = 1, muffled = false, delay = 0 } = {}) {
     const ctx = this.ctx;
     if (!ctx || !this.buffers[name] || ctx.state !== 'running') return;
+    const far = at && this.listenerPos ? Math.hypot(at.x - this.listenerPos.x, at.z - this.listenerPos.z) : 0;
+    // In a big battle the distant racket is thinned out before the near.
+    if (at && (far > 130 || (this.voices > 22 && far > 18) || this.voices > 48)) return;
     const src = ctx.createBufferSource();
+    this.voices = (this.voices || 0) + 1;
+    src.onended = () => this.voices--;
     src.buffer = this.buffers[name];
     src.playbackRate.value = rate * (0.96 + Math.random() * 0.08);
     const gain = ctx.createGain();
@@ -182,7 +187,7 @@ export class Audio {
       lp.frequency.value = muffled ? 700 : Math.max(1200, 18000 - d * 320);
       if (muffled) gain.gain.value = volume * 0.6;
       const p = ctx.createPanner();
-      p.panningModel = this.settings.hrtf ? 'HRTF' : 'equalpower';
+      p.panningModel = this.settings.hrtf && far < 35 ? 'HRTF' : 'equalpower';
       p.distanceModel = 'inverse';
       p.refDistance = 4;
       p.rolloffFactor = 0.9;

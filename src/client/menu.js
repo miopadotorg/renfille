@@ -35,6 +35,8 @@ function thumbnail(id, seed) {
     g.fillStyle = `rgba(10,14,22,${Math.min(0.85, 0.25 + height * 0.18)})`;
     g.fillRect((b.z0 + map.halfD) * s, (b.x0 + map.halfW) * s, (b.z1 - b.z0) * s, (b.x1 - b.x0) * s);
   }
+  g.fillStyle = 'rgba(20,50,30,0.7)';
+  for (const d of map.decor) if (d.type === 'tree') g.fillRect((d.z + map.halfD - 1.2) * s, (d.x + map.halfW - 1.2) * s, 2.4 * s, 2.4 * s);
   return c.toDataURL();
 }
 
@@ -43,7 +45,7 @@ const CONTROLS = [
   ['Shift', 'Sprint'], ['C or Ctrl', 'Crouch · slide while sprinting'], ['Space', 'Jump · climb ledges'],
   ['R', 'Reload'], ['1 / 2 / wheel', 'Switch weapon'], ['E', 'Pick up a dropped weapon'], ['V or F', 'Knife'], ['G', 'Frag (hold to cook)'],
   ['Q', 'Smoke or flash'], ['3 / 4 / 5', 'Killstreak rewards'], ['T', 'Squad order: free, follow, hold'],
-  ['Tab', 'Scoreboard'], ['Esc', 'Pause'],
+  ['M', 'Zone map · drag on it to start a battle'], ['Tab', 'Scoreboard'], ['Esc', 'Pause'],
 ];
 
 const range = (key, label, min, max, step, fmt) => ({ type: 'range', key, label, min, max, step, fmt });
@@ -57,6 +59,7 @@ const SETTINGS_FORM = [
   range('music', 'Music volume', 0, 1, 0.05, (v) => `${Math.round(v * 100)}%`),
   { type: 'select', key: 'quality', label: 'Graphics', options: [['auto', 'Auto'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['ultra', 'Ultra']] },
   check('dynamicRes', 'Adaptive resolution'),
+  check('zoneMap', 'Zone map: show everyone on the radar'),
   check('motionBlur', 'Motion blur'),
   check('invertY', 'Invert vertical look'),
   check('toggleAds', 'Click to toggle aiming'),
@@ -193,14 +196,21 @@ export class Menu {
       ? `<div class="seed"><b>${this.arena(c.map).name}</b><label>Seed <input type="number" data-seed value="${c.mapSeed}" min="0" max="999999"></label><button data-do="reroll">New arena</button></div>`
       : '';
     const skills = Object.entries(SKILLS).map(([id, s]) => [id, s.label]);
+    // The big map takes far larger teams than the arenas do.
+    const most = MAP_LIST.find((m) => m.id === c.map)?.maxTeam || MAX_TEAM;
+    const sizes = most > MAX_TEAM ? [1, 3, 5, 10, 15, 20, 30, 40, most] : Array.from({ length: most }, (_, i) => i + 1);
+    if (c.teamSize !== 'random' && Number(c.teamSize) > most) {
+      c.teamSize = String(most);
+      save();
+    }
     return `<h3>Mode</h3><div class="grid modes">${modes}</div>
-      <h3>Team size</h3>${this.chips('teamSize', [['random', 'Random'], ...Array.from({ length: MAX_TEAM }, (_, i) => [String(i + 1), `${i + 1}v${i + 1}`])])}
+      <h3>Team size</h3>${this.chips('teamSize', [['random', 'Random'], ...sizes.map((n) => [String(n), `${n}v${n}`])])}
       <h3>Map</h3><div class="grid maps">${maps}</div>${seedRow}
       <div class="row">
         <div><h3>Enemy bots</h3>${this.chips('difficulty', skills)}</div>
         <div><h3>Your squad</h3>${this.chips('ally', [['match', 'Same'], ...skills])}</div>
       </div>
-      <button class="start" data-do="start">Deploy<small>${c.teamSize === 'random' ? `Random size, up to ${MAX_TEAM} v ${MAX_TEAM}` : `${c.teamSize} v ${c.teamSize}`} · ${MODES.find((m) => m.id === c.mode).name} · ${this.mapName()} · ${WEAPONS[c.primary].name}</small></button>`;
+      <button class="start" data-do="start">Deploy<small>${c.teamSize === 'random' ? `Random size, up to ${most} v ${most}` : `${c.teamSize} v ${c.teamSize}`} · ${MODES.find((m) => m.id === c.mode).name} · ${this.mapName()} · ${WEAPONS[c.primary].name}</small></button>`;
   }
 
   loadoutHtml() {

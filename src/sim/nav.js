@@ -8,10 +8,12 @@ const HEIGHT = 1.8;
 const MAX_DROP = 3.6;
 
 export class NavGrid {
-  constructor(world) {
+  constructor(world, cell = NAV_CELL) {
     this.world = world;
-    this.cols = Math.floor((world.halfW * 2) / NAV_CELL);
-    this.rows = Math.floor((world.halfD * 2) / NAV_CELL);
+    this.cell = cell;
+    this.big = cell > NAV_CELL;
+    this.cols = Math.floor((world.halfW * 2) / cell);
+    this.rows = Math.floor((world.halfD * 2) / cell);
     this.cells = new Array(this.cols * this.rows);
     this.nodes = [];
     this.build();
@@ -25,10 +27,10 @@ export class NavGrid {
   }
 
   cellX(ix) {
-    return -this.world.halfW + (ix + 0.5) * NAV_CELL;
+    return -this.world.halfW + (ix + 0.5) * this.cell;
   }
   cellZ(iz) {
-    return -this.world.halfD + (iz + 0.5) * NAV_CELL;
+    return -this.world.halfD + (iz + 0.5) * this.cell;
   }
 
   // Can a soldier stand with feet at (x, y, z)? Low steps are ignored.
@@ -92,10 +94,19 @@ export class NavGrid {
     }
   }
 
+  bare(n) {
+    return Math.abs(n.y - this.world.groundAt(n.x, n.z)) < 0.01;
+  }
+
   // 'walk', 'drop' or null for a straight move from node a to node b.
   walkKind(a, b) {
     const dy = b.y - a.y;
     if (dy < -MAX_DROP) return null;
+    // Open ground on a big map needs no step-by-step check.
+    if (this.big && this.bare(a) && this.bare(b) && !this.world.overlaps(
+      Math.min(a.x, b.x) - RADIUS, Math.min(a.y, b.y) - 1, Math.min(a.z, b.z) - RADIUS,
+      Math.max(a.x, b.x) + RADIUS, Math.max(a.y, b.y) + HEIGHT, Math.max(a.z, b.z) + RADIUS,
+    )) return 'walk';
     const dist = Math.hypot(b.x - a.x, b.z - a.z);
     const n = Math.max(2, Math.ceil(dist / 0.15));
     let y = a.y;
@@ -175,8 +186,8 @@ export class NavGrid {
   }
 
   nearest(p, maxRing = 6) {
-    const ix = Math.floor((p.x + this.world.halfW) / NAV_CELL);
-    const iz = Math.floor((p.z + this.world.halfD) / NAV_CELL);
+    const ix = Math.floor((p.x + this.world.halfW) / this.cell);
+    const iz = Math.floor((p.z + this.world.halfD) / this.cell);
     let best = null;
     let bestD = Infinity;
     for (let ring = 0; ring <= maxRing; ring++) {
@@ -196,7 +207,7 @@ export class NavGrid {
         }
       }
       // One extra ring after the first hit catches closer diagonal nodes.
-      if (best && ring >= 1 && bestD < (ring * NAV_CELL) ** 2) break;
+      if (best && ring >= 1 && bestD < (ring * this.cell) ** 2) break;
     }
     return best;
   }
@@ -256,6 +267,8 @@ export class NavGrid {
         const path = [];
         for (let c = id; c !== -1; c = came[c]) path.push(nodes[c]);
         path.reverse();
+        // On a big map only the stretch about to be walked is straightened.
+        if (this.big && path.length > 24) return [...this.smooth(path.slice(0, 24)), ...path.slice(24)];
         return this.smooth(path);
       }
       const node = nodes[id];
@@ -269,7 +282,7 @@ export class NavGrid {
         mark[to] = gen;
         g[to] = cost;
         came[to] = id;
-        f[to] = cost + Math.hypot(n.x - goal.x, n.y - goal.y, n.z - goal.z);
+        f[to] = cost + Math.hypot(n.x - goal.x, n.y - goal.y, n.z - goal.z) * (this.big ? 1.25 : 1);
         push(to);
       }
     }

@@ -7,6 +7,7 @@ import { NavGrid } from './nav.js';
 import { Soldier, emptyCmd } from './soldier.js';
 import { BotBrain } from './bot.js';
 import { createMode } from './modes.js';
+import { Territory } from './territory.js';
 import { damageAt, fitWeapon, GRENADE, TACTICALS, MELEE, PRIMARIES, ATTACHMENTS, PERKS } from './weapons.js';
 
 export const STREAKS = [
@@ -15,9 +16,11 @@ export const STREAKS = [
   { id: 'plate', kills: 7, name: 'Heavy Plate' },
 ];
 
+// Soldiers a side: the usual limit, and the most any map takes.
 export const MAX_TEAM = 10;
-const ALLY_NAMES = ['Rook', 'Sable', 'Juno', 'Wren', 'Dakota', 'Nilam', 'Kestrel', 'Tala', 'Mosi', 'Arjun', 'Ira', 'Piper'];
-const ENEMY_NAMES = ['Flint', 'Marrow', 'Vex', 'Hollow', 'Grit', 'Cinder', 'Shard', 'Brack', 'Nox', 'Talon', 'Ruin', 'Mire'];
+export const BIG_TEAM = 50;
+const ALLY_NAMES = ['Rook', 'Sable', 'Juno', 'Wren', 'Dakota', 'Nilam', 'Kestrel', 'Tala', 'Mosi', 'Arjun', 'Ira', 'Piper', 'Bayu', 'Ciro', 'Dune', 'Ember', 'Fajar', 'Galen', 'Hana', 'Ines', 'Jarek', 'Kito', 'Lumi', 'Mara', 'Nadi', 'Orin', 'Putri', 'Quill', 'Ravi', 'Sari', 'Teo', 'Umi', 'Vida', 'Wira', 'Xan', 'Yara', 'Zeno', 'Asa', 'Bodhi', 'Cleo', 'Dario', 'Elan', 'Faro', 'Gita', 'Hollis', 'Indra', 'Jude', 'Kaia', 'Lio', 'Miro', 'Nyla', 'Oto'];
+const ENEMY_NAMES = ['Flint', 'Marrow', 'Vex', 'Hollow', 'Grit', 'Cinder', 'Shard', 'Brack', 'Nox', 'Talon', 'Ruin', 'Mire', 'Ash', 'Bane', 'Crag', 'Dirge', 'Echo', 'Fang', 'Gaunt', 'Husk', 'Iron', 'Jackal', 'Knell', 'Lurch', 'Murk', 'Nettle', 'Omen', 'Pyre', 'Quarry', 'Rust', 'Scorn', 'Thorn', 'Umber', 'Vile', 'Wraith', 'Yoke', 'Zinc', 'Adder', 'Blight', 'Coil', 'Dross', 'Ember', 'Frost', 'Gloom', 'Havoc', 'Ichor', 'Jinx', 'Kite', 'Lash', 'Maul', 'Null', 'Onyx'];
 const RESPAWN = 3.8;
 const DROP_LIFE = 20;
 
@@ -29,11 +32,27 @@ export function loadLevel(mapId, mapSeed) {
     const world = new World(map.boxes, map.halfW, map.halfD, map.terrain);
     // Only a few generated arenas are worth keeping around.
     if (levelCache.size > 8) levelCache.delete(levelCache.keys().next().value);
-    const nav = new NavGrid(world);
+    const nav = new NavGrid(world, map.navCell);
+    if (map.terrain && map.stride) map.terrain.stride = map.stride;
+    if (map.settle) settleOnNav(map, nav);
     fillSpawns(map, world, nav);
     levelCache.set(key, { map, world, nav });
   }
   return levelCache.get(key);
+}
+
+// Large generated maps are not retried until perfect: every point is moved to
+// the nearest ground bots can reach.
+function settleOnNav(map, nav) {
+  const move = (p) => {
+    const n = nav.nearest(p, 12);
+    if (n) Object.assign(p, { x: n.x, y: n.y, z: n.z });
+    return !!n;
+  };
+  for (const list of [...map.spawns, ...map.rally]) list.forEach(move);
+  map.zones.forEach(move);
+  map.hills.forEach(move);
+  map.hotspots = map.hotspots.filter(move);
 }
 
 // Maps list a few spawn points a side; big teams need more, on open ground
@@ -48,7 +67,7 @@ function fillSpawns(map, world, nav) {
       .sort((a, b) => a.v - b.v);
     for (const gap of [2, 1.3]) {
       for (const { n } of spots) {
-        if (list.length >= MAX_TEAM) break;
+        if (list.length >= (map.maxTeam || MAX_TEAM)) break;
         if (list.every((p) => Math.hypot(p.x - n.x, p.z - n.z) >= gap)) list.push({ x: n.x, y: n.y, z: n.z, yaw: list[0].yaw });
       }
     }
@@ -134,8 +153,12 @@ export class Match {
     };
     const ally = pickNames(ALLY_NAMES);
     const foe = pickNames(ENEMY_NAMES);
-    const size = this.opts.teamSize === 'random' ? 1 + this.rng.int(MAX_TEAM) : Number(this.opts.teamSize) || 3;
-    this.teamSize = Math.max(1, Math.min(MAX_TEAM, size));
+    const most = this.map.maxTeam || MAX_TEAM;
+    const size = this.opts.teamSize === 'random' ? 1 + this.rng.int(most) : Number(this.opts.teamSize) || 3;
+    this.teamSize = Math.max(1, Math.min(most, size));
+    // Big fights share out the costly thinking.
+    this.crowded = this.teamSize > 12;
+    this.pathBudget = 0;
     for (let i = 0; i < this.teamSize * 2; i++) {
       const team = i < this.teamSize ? 0 : 1;
       const human = i === 0 && this.opts.human;
@@ -146,10 +169,12 @@ export class Match {
         s.loadout = { ...this.opts.loadout };
       } else {
         const skill = team === 0 ? this.opts.allyDifficulty || this.opts.difficulty : this.opts.difficulty;
-        this.bots.push(new BotBrain(this, s, skill, (i % this.teamSize) % 3));
+        s.brain = new BotBrain(this, s, skill, (i % this.teamSize) % 3);
+        this.bots.push(s.brain);
       }
     }
     this.mode = createMode(this, this.opts.modeId, this.opts.limit);
+    this.territory = new Territory(this);
     this.startRound();
   }
 
@@ -166,6 +191,7 @@ export class Match {
     this.barrages.length = 0;
     this.drops.length = 0;
     this.recon = [0, 0];
+    this.territory?.reset();
     const used = [0, 0];
     for (const s of this.soldiers) {
       s.respawnT = 0;
@@ -180,7 +206,7 @@ export class Match {
   }
 
   chooseBotLoadout(s) {
-    const bot = this.bots.find((b) => b.soldier === s);
+    const bot = s.brain;
     const roles = [
       ['sparrow', 'mauler', 'sparrow', 'harrier'],
       ['harrier', 'harrier', 'bulwark', 'kite'],
@@ -213,11 +239,13 @@ export class Match {
       if (this.freeze <= 0) this.events.push({ type: 'go' });
     }
     const firstEvent = this.events.length;
+    // Paths that may be searched this tick on a big map.
+    this.pathBudget = 3;
 
     for (const s of this.soldiers) {
       if (!s.alive) continue;
       let cmd;
-      if (s.isBot) cmd = this.bots.find((b) => b.soldier === s).think(dt);
+      if (s.isBot) cmd = s.brain.think(dt);
       else cmd = playerCmd || emptyCmd();
       if (!live) cmd = { ...emptyCmd(), yaw: cmd.yaw, pitch: cmd.pitch, slot: cmd.slot };
       s.move(this.world, cmd, dt, this.events, this.time);
@@ -241,6 +269,7 @@ export class Match {
     for (let team = 0; team < 2; team++) if (this.recon[team] > 0) this.recon[team] -= dt;
 
     if (live) this.mode.update(dt);
+    if (live) this.territory.update(dt);
     if (this.mode.respawn) {
       for (const s of this.soldiers) {
         if (s.alive) continue;
@@ -264,6 +293,7 @@ export class Match {
     else s.loadout = { ...this.opts.loadout };
     const enemies = this.soldiers.filter((o) => o.team !== s.team && o.alive);
     const rate = (p) => {
+      const cap = this.map.spawnCap || 30;
       let nearest = 60;
       let seen = false;
       for (const e of enemies) {
@@ -272,10 +302,11 @@ export class Match {
         if (!seen && d < 40 && this.world.lineOfSight(e.eye(), { x: p.x, y: p.y + 1.5, z: p.z })) seen = true;
       }
       for (const o of this.soldiers) if (o !== s && o.alive && dist2D(p, o.pos) < 1.2) return -100;
-      return Math.min(nearest, 30) - (seen ? 40 : 0) + this.rng() * 4;
+      return Math.min(nearest, cap) - (seen ? 40 : 0) + this.rng() * (cap > 30 ? 14 : 4);
     };
     const best = (list) => list.map((p) => ({ p, v: rate(p) })).sort((a, b) => b.v - a.v)[0];
-    let choice = best(this.map.spawns[s.team]);
+    // Large maps also let you come back in nearer the fighting.
+    let choice = best(this.map.rally ? [...this.map.spawns[s.team], ...this.map.rally[s.team]] : this.map.spawns[s.team]);
     if (choice.v < 8) {
       const other = best(this.map.spawns[1 - s.team]);
       if (other.v > choice.v + 10) choice = other;
@@ -284,7 +315,7 @@ export class Match {
     s.spawn(choice.p, this.time);
     s.streak = streak;
     s.prev = emptyCmd();
-    this.bots.find((b) => b.soldier === s)?.reset();
+    s.brain?.reset();
     this.events.push({ type: 'spawn', soldier: s });
   }
 
@@ -405,7 +436,7 @@ export class Match {
     const killed = victim.hp <= 0;
     const from = info.from || (attacker ? attacker.eye() : null);
     this.events.push({ type: 'hit', victim, attacker, amount: rest, headshot: !!info.headshot, killed, from, at: info.at });
-    this.bots.find((b) => b.soldier === victim)?.hurt(attacker, from);
+    victim.brain?.hurt(attacker, from);
     if (killed) this.kill(victim, attacker, info);
   }
 
@@ -534,7 +565,7 @@ export class Match {
     } else if (id === 'barrage') {
       let target = null;
       if (s.isBot) {
-        target = this.bots.find((b) => b.soldier === s).barrageTarget();
+        target = s.brain.barrageTarget();
       } else {
         const o = s.eye();
         const d = dirFromAngles(s.yaw, s.pitch);

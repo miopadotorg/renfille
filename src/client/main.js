@@ -3,7 +3,8 @@ import { Match, loadLevel } from '../sim/match.js';
 import { MODES } from '../sim/modes.js';
 import { clamp, damp, lerp, wrapAngle, anglesTo, dist3 } from '../core/math.js';
 import { buildLevel } from './scene.js';
-import { SoldierModel, setSoldierDetail, soldierSamples, Corpse } from './characters.js';
+import { SoldierModel, setSoldierDetail, soldierSamples, Corpse, Crowd } from './characters.js';
+import { MAP_LIST } from '../sim/maps/index.js';
 import { Visibility } from './visibility.js';
 import { PRIMARIES } from '../sim/weapons.js';
 import { Viewmodel } from './viewmodel.js';
@@ -44,6 +45,7 @@ class Game {
     this.audio = new Audio(store.settings);
     this.input = new Input(canvas, store.settings);
     this.hud = new Hud(store.settings);
+    this.hud.onMapClose = () => this.closeMap();
     this.viewmodel = new Viewmodel();
     this.recorder = new Recorder();
     this.showcase = new Showcase();
@@ -94,12 +96,13 @@ class Game {
     window.addEventListener('touchstart', () => this.enableTouch(), { passive: true, once: true });
     window.addEventListener('resize', () => this.resize());
     document.addEventListener('pointerlockchange', () => {
-      if (!document.pointerLockElement && this.state === 'playing' && !this.noLock) this.pause();
+      if (!document.pointerLockElement && this.state === 'playing' && !this.noLock && !this.hud.mapOpen) this.pause();
     });
     window.addEventListener('keydown', (e) => {
       if (e.code === 'Space' || e.code === 'Enter') this.skipReplay();
       if (e.code === 'Escape') {
-        if (this.state === 'playing') this.pause();
+        if (this.state === 'playing' && this.hud.mapOpen && !this.hud.peekT) this.closeMap();
+        else if (this.state === 'playing') this.pause();
         else if (this.state === 'paused' && performance.now() - this.pausedAt > 400) this.resume();
       }
     });
@@ -323,7 +326,15 @@ class Game {
     this.audio.unlock();
     // Changes made in the menu while this loads apply to the next match.
     const c = { ...store.choice, attach: structuredClone(store.choice.attach) };
+    const panel = document.getElementById('download');
+    if (MAP_LIST.find((m) => m.id === c.map)?.maxTeam) {
+      // Building a big world stalls the page for a moment, so say so first.
+      panel.hidden = false;
+      panel.querySelector('b').textContent = 'Building the world';
+      await new Promise((done) => requestAnimationFrame(() => setTimeout(done, 30)));
+    }
     const { map } = loadLevel(c.map, c.mapSeed);
+    panel.hidden = true;
     try {
       await this.download(map, `Loading ${map.name}`);
     } finally {
@@ -394,6 +405,12 @@ class Game {
     this.post?.setLevel(this.level, match.map, this.effects.lights);
     this.makeParticles();
     for (const m of this.models) this.scene.remove(m.root);
+    for (const crowd of this.crowds || []) {
+      this.scene.remove(crowd.mesh);
+      crowd.dispose();
+    }
+    this.crowds = [0, 1].map((team) => new Crowd(team, match.teamSize));
+    for (const crowd of this.crowds) this.scene.add(crowd.mesh);
     const q = this.quality();
     setSoldierDetail(!this.touch && q !== 'low' && q !== 'medium');
     this.sight.setMap(match.map, match.world);
@@ -421,7 +438,9 @@ class Game {
   // Bots playing each other behind the menu.
   startAttract() {
     this.audio.stopAmbient();
-    this.load(new Match({ mapId: store.choice.map, mapSeed: store.choice.mapSeed, modeId: 'tdm', difficulty: 'regular', human: false, seed: (Math.random() * 1e6) | 0, limit: 9999 }));
+    // A big map takes too long to build to sit behind the menu.
+    const behind = MAP_LIST.find((m) => m.id === store.choice.map)?.maxTeam ? 'foundry' : store.choice.map;
+    this.load(new Match({ mapId: behind, mapSeed: store.choice.mapSeed, modeId: 'tdm', difficulty: 'regular', human: false, seed: (Math.random() * 1e6) | 0, limit: 9999 }));
     for (let i = 0; i < 400; i++) this.match.step(STEP);
     this.match.takeEvents();
     this.prevPos = this.match.soldiers.map((s) => ({ ...s.pos }));
@@ -475,6 +494,8 @@ class Game {
     const n = match.teamSize;
     const goal = mode.id === 'tdm' ? `First to ${match.mode.limit} kills.` : mode.desc;
     this.hud.banner(mode.name, `${n} v ${n} · ${goal}`, '', 3);
+    // A first look at who holds what.
+    this.hud.peek(4);
     this.countdown = 4;
     this.input.requireLock = !this.noLock;
     this.lock();
@@ -482,6 +503,7 @@ class Game {
 
   pause() {
     this.state = 'paused';
+    this.hud.closeMap();
     this.pausedAt = performance.now();
     this.input.active = false;
     this.input.clear();
@@ -517,6 +539,10 @@ class Game {
     if (a === 'click') {
       if (this.replay) this.skipReplay();
       else if (!me.alive && !m.mode.respawn) this.nextSpectate();
+    } else if (a === 'map') {
+      // Dragging needs a cursor, so the mouse is let go while the map is up.
+      if (!this.hud.toggleMap()) this.lock();
+      else if (document.pointerLockElement) document.exitPointerLock();
     } else if (a === 'order') {
       m.order = m.order === 'auto' ? 'follow' : m.order === 'follow' ? 'hold' : 'auto';
       if (m.order === 'hold') m.holdPoint = { ...me.pos };
@@ -526,6 +552,11 @@ class Game {
     } else if (me.alive) {
       m.useStreak(me, a);
     }
+  }
+
+  closeMap() {
+    this.hud.closeMap();
+    if (this.state === 'playing') this.lock();
   }
 
   nextSpectate() {
@@ -572,6 +603,7 @@ class Game {
     const frames = this.recorder.range(from, to);
     if (frames.length < 20 || !killer) return;
     this.endReplay();
+    if (this.hud.mapOpen) this.closeMap();
     this.replay = new Replay(frames, { soldiers: this.match.soldiers, killer: killer.id, speed, title });
     this.replayVictim = victim.id;
     for (const c of this.corpses) c.group.visible = false;
@@ -817,6 +849,23 @@ class Game {
           if (e.zone.name !== 'H') this.audio.say(ours ? `${e.zone.name} captured` : `Enemy has taken ${e.zone.name}`);
           break;
         }
+        case 'battle': {
+          if (!me) break;
+          const order = e.by === me.team ? 'All units: attack the yellow zone'
+            : e.by < 0 ? 'Contact! All units: fight in the yellow zone' : 'Enemy push! All units to the yellow zone';
+          this.audio.play('beep', { volume: 0.9 });
+          this.audio.say(order.replace(/[:!]/g, ','));
+          banner('Battle zone', order, 'warn', 3);
+          break;
+        }
+        case 'battleEnd':
+          if (!me) break;
+          if (e.team < 0) banner('Battle over', 'Nobody took the zone', '', 1.6);
+          else {
+            this.audio.play(e.team === me.team ? 'capture' : 'lost', { volume: 0.8 });
+            banner(e.team === me.team ? 'Zone taken' : 'Zone lost', '', e.team === me.team ? 'ally' : 'foe', 1.8);
+          }
+          break;
         case 'hillMoved':
           banner('Zone moved', 'Find the new position', '', 1.8);
           this.audio.play('beep');
@@ -913,6 +962,7 @@ class Game {
     career[outcome === 'win' ? 'wins' : outcome === 'loss' ? 'losses' : 'draws']++;
     save();
     this.state = 'ended';
+    this.hud.closeMap();
     this.input.active = false;
     this.input.clear();
     this.audio.say(outcome === 'win' ? 'Victory' : outcome === 'loss' ? 'Defeat' : 'Draw');
@@ -1076,14 +1126,21 @@ class Game {
   cull(model, s, dt, perMetre) {
     const p = model.root.position;
     const d = Math.max(0.5, this.sight.eye.distanceTo(p));
-    const seen = this.sight.soldier(p, s.height, s.yaw);
-    // Held for a moment, so nobody flickers at the edge of cover.
-    model.seenT = seen ? 0.25 : (model.seenT || 0) - dt;
+    // Distant soldiers are looked for on every third frame; that is plenty.
+    if (d < 45 || (this.frameCount + s.id) % 3 === 0) {
+      const seen = this.sight.soldier(p, s.height, s.yaw);
+      // Held for a moment, so nobody flickers at the edge of cover.
+      model.seenT = seen ? 0.25 : (model.seenT || 0) - dt;
+    } else model.seenT = (model.seenT || 0) - dt;
     // Close by they stay even when hidden, for the shadow they throw.
     const draw = model.seenT > 0 || d < 11;
-    if (draw && !model.root.parent) this.scene.add(model.root);
-    else if (!draw && model.root.parent) this.scene.remove(model.root);
     const pixels = (1.8 * perMetre) / d;
+    // A few pixels tall: one of the shared blocky figures does.
+    const tiny = draw && pixels < 40;
+    if (tiny) this.crowds[s.team].add(p, s.yaw, s.height);
+    if (draw && !tiny && !model.root.parent) this.scene.add(model.root);
+    else if ((!draw || tiny) && model.root.parent) this.scene.remove(model.root);
+    if (tiny) return;
     const keep = (level) => (model.lod <= level ? 0.85 : 1);
     let level = model.seenT <= 0 ? 2 : pixels > 300 * keep(0) ? 0 : pixels > 90 * keep(1) ? 1 : 2;
     // A crowd up close shares a few full-detail bodies.
@@ -1100,7 +1157,7 @@ class Game {
     const corpse = new Corpse(model, away);
     this.scene.add(corpse.group);
     list.push(corpse);
-    if (list.length > 10) this.scene.remove(list.shift().group);
+    if (list.length > (this.match.map.big ? 18 : 10)) this.scene.remove(list.shift().group);
     return corpse;
   }
 
@@ -1111,6 +1168,7 @@ class Game {
     // Screen pixels covered by one metre seen from one metre away.
     const perMetre = this.renderer.domElement.height / (2 * Math.tan((this.camera.fov * Math.PI) / 360));
     this.closeUp = 0;
+    for (const crowd of this.crowds) crowd.clear();
     if (this.replay) {
       const rate = dt * this.replay.speed;
       for (const g of this.replay.ghosts) {
@@ -1201,10 +1259,11 @@ class Game {
 
     const match = this.match;
     const me = this.me;
-    this.level.update(this.clock, fdt, this.camera.position);
+    this.level.update(this.clock, this.camera);
     this.effects.syncSmokes(match.smokes, fdt);
     this.effects.syncGrenades(match.projectiles, fdt);
     this.effects.syncZones(match.mode.zones, me?.team ?? 0, this.clock);
+    this.effects.syncBattles(this.state === 'menu' ? [] : match.territory.battles, match.world, this.clock);
     this.effects.syncBarrages(match.barrages);
     this.effects.syncDrops(match.drops, this.clock);
     this.effects.update(fdt, this.camera.position);
@@ -1214,7 +1273,7 @@ class Game {
     const ghost = this.replay ? this.replay.ghosts[this.replay.killer] : null;
     this.showGun = ghost ? ghost.alive && !!ghost.weapon.def : !!me && me.alive && this.state !== 'ended';
     if (this.showGun) this.viewmodel.update(ghost || me, ghost ? fdt * this.replay.speed : fdt, ghost ? {} : look);
-    document.getElementById('clickme').hidden = !(this.state === 'playing' && !this.noLock && !document.pointerLockElement && !this.input.usingPad);
+    document.getElementById('clickme').hidden = !(this.state === 'playing' && !this.noLock && !document.pointerLockElement && !this.input.usingPad && !this.hud.mapOpen);
 
     // Effects that depend on what the player is doing.
     this.damageFx = damp(this.damageFx, 0, 3.5, fdt);

@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { buildGun } from './guns.js';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { mergeByMaterial } from './merge.js';
 import { fabricNormal, wearMap } from './textures.js';
 import { damp, clamp, lerp, wrapAngle, makeRng } from '../core/math.js';
@@ -366,6 +367,67 @@ function farGun(muzzle) {
   group.add(m);
   group.userData.muzzle = muzzle;
   return group;
+}
+
+// A figure of a dozen blocks for soldiers only a few pixels tall, with the team
+// patches kept bright. All of one team draw in two calls.
+function figure(team) {
+  const u = UNIFORM[team];
+  const parts = [[], []];
+  const add = (w, h, d, colour, x, y, z, glow = 0) => {
+    const g = new THREE.BoxGeometry(w, h, d).toNonIndexed();
+    g.deleteAttribute('uv');
+    g.translate(x, y, z);
+    const c = new THREE.Color(colour).multiplyScalar(glow ? 1 : 0.75);
+    const data = new Float32Array(g.attributes.position.count * 3);
+    for (let i = 0; i < data.length; i += 3) data.set([c.r, c.g, c.b], i);
+    g.setAttribute('color', new THREE.BufferAttribute(data, 3));
+    parts[glow].push(g);
+  };
+  for (const side of [-1, 1]) {
+    add(0.17, 0.9, 0.2, u.cloth, side * 0.11, 0.45, 0);
+    add(0.12, 0.52, 0.14, u.cloth, side * 0.3, 1.2, -0.08);
+  }
+  add(0.42, 0.62, 0.28, u.vest, 0, 1.2, 0);
+  add(0.2, 0.22, 0.22, u.skin, 0, 1.63, 0);
+  add(0.27, 0.13, 0.28, u.gear, 0, 1.77, 0);
+  add(0.06, 0.09, 0.72, '#25282c', 0.08, 1.25, -0.4);
+  add(0.17, 0.09, 0.03, TEAM_COLORS[team], 0, 1.4, -0.15, 1);
+  add(0.22, 0.06, 0.03, TEAM_COLORS[team], 0, 1.4, 0.15, 1);
+  const merged = parts.map((list) => mergeGeometries(list, false));
+  return mergeGeometries(merged, true);
+}
+
+export class Crowd {
+  constructor(team, count) {
+    const materials = [
+      new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 }),
+      new THREE.MeshStandardMaterial({ vertexColors: true, emissive: TEAM_COLORS[team], emissiveIntensity: 0.8 }),
+    ];
+    this.mesh = new THREE.InstancedMesh(figure(team), materials, count);
+    this.mesh.frustumCulled = false;
+    this.mesh.count = 0;
+    this.at = new THREE.Object3D();
+  }
+
+  clear() {
+    this.mesh.count = 0;
+  }
+
+  add(pos, yaw, height) {
+    this.at.position.copy(pos);
+    this.at.rotation.y = yaw;
+    this.at.scale.y = height / 1.8;
+    this.at.updateMatrix();
+    this.mesh.setMatrixAt(this.mesh.count++, this.at.matrix);
+    this.mesh.instanceMatrix.needsUpdate = true;
+  }
+
+  dispose() {
+    this.mesh.geometry.dispose();
+    for (const m of this.mesh.material) m.dispose();
+    this.mesh.dispose();
+  }
 }
 
 export class SoldierModel {

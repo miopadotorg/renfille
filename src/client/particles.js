@@ -280,7 +280,7 @@ export class ParticleSim {
     if (!this.supported) return;
     const theme = map.theme;
     const u = this.uniforms;
-    const field = heightField(map);
+    const field = heightField(map, map.big ? 1 : 0.25);
     u.tHeight.value?.dispose();
     const tex = new THREE.DataTexture(field.data, field.width, field.height, THREE.RGBAFormat, THREE.FloatType);
     tex.needsUpdate = true;

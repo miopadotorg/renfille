@@ -2,7 +2,7 @@
 // behind you or off to the side. The tiles share the original vertex buffers.
 import * as THREE from 'three';
 
-export function tileMesh(mesh, size = 18, minTriangles = 3000) {
+export function tileMesh(mesh, size = 18, reach = 3, minTriangles = 3000) {
   const geo = mesh.geometry;
   const position = geo.attributes.position;
   const index = geo.index?.array;
@@ -17,7 +17,7 @@ export function tileMesh(mesh, size = 18, minTriangles = 3000) {
     const x = (position.getX(a) + position.getX(b) + position.getX(c)) / 3;
     const z = (position.getZ(a) + position.getZ(b) + position.getZ(c)) / 3;
     // Scenery far beyond the arena shares the outermost tiles.
-    const key = `${Math.max(-3, Math.min(2, Math.floor(x / size)))},${Math.max(-3, Math.min(2, Math.floor(z / size)))}`;
+    const key = `${Math.max(-reach, Math.min(reach - 1, Math.floor(x / size)))},${Math.max(-reach, Math.min(reach - 1, Math.floor(z / size)))}`;
     let list = cells.get(key);
     if (!list) cells.set(key, (list = []));
     list.push(a, b, c);
@@ -42,11 +42,11 @@ export function tileMesh(mesh, size = 18, minTriangles = 3000) {
 }
 
 // Tiles the static meshes directly under a group.
-export function tileGroup(group) {
+export function tileGroup(group, size, reach) {
   for (const child of [...group.children]) {
     const still = child.position.lengthSq() === 0 && child.rotation.x === 0 && child.rotation.y === 0 && child.rotation.z === 0 && child.scale.x === 1;
     if (!child.isMesh || child.userData.keep || child.children.length || !still || Array.isArray(child.material)) continue;
-    const parts = tileMesh(child);
+    const parts = tileMesh(child, size, reach);
     if (parts.length < 2) continue;
     group.remove(child);
     group.add(...parts);

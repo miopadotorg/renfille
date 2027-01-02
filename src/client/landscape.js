@@ -31,8 +31,10 @@ function spread(half, inner, far) {
 export function landscapeGeometry(map) {
   const { halfW, halfD, terrain } = map;
   const noise = makeNoise((map.seed || 1) * 31 + 5);
-  const xs = spread(halfW, terrain ? 0.34 : 2, 190);
-  const zs = spread(halfD, terrain ? 0.34 : 2, 190);
+  // Big maps use the collision grid itself, which is already fine enough.
+  const grain = terrain ? map.meshCell || 0.34 : 2;
+  const xs = spread(halfW, grain, 190);
+  const zs = spread(halfD, grain, 190);
   // Where the mountains start to rise: right at the rock face of open maps.
   const start = terrain ? 0 : 7;
   const height = (x, z) => {

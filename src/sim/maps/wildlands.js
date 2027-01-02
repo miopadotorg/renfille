@@ -8,7 +8,7 @@ import { settle } from './generate.js';
 const HALF_W = 26;
 const HALF_D = 34;
 
-const BIOMES = {
+export const BIOMES = {
   dunes: {
     names: ['Amber Dunes', 'Red Wash', 'Saltpan Ridge', 'Mirage Flats'],
     rock: 'stone', wall: 'plasterWarm', roll: 13,

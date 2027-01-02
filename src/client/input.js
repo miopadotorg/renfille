@@ -4,7 +4,7 @@ import { emptyCmd } from '../sim/soldier.js';
 
 const GAME_KEYS = new Set([
   'KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'ShiftLeft', 'ShiftRight', 'KeyC', 'ControlLeft', 'KeyR',
-  'KeyG', 'KeyQ', 'KeyV', 'KeyF', 'KeyE', 'Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'KeyT', 'Tab',
+  'KeyG', 'KeyQ', 'KeyV', 'KeyF', 'KeyE', 'Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'KeyT', 'KeyM', 'Tab',
   'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
 ]);
 
@@ -82,6 +82,7 @@ export class Input {
     if (code === 'Digit4') this.onAction('barrage');
     if (code === 'Digit5') this.onAction('plate');
     if (code === 'KeyT') this.onAction('order');
+    if (code === 'KeyM') this.onAction('map');
   }
 
   clear() {
@@ -120,6 +121,7 @@ export class Input {
     if (edge(15)) this.onAction('barrage');
     if (edge(13)) this.onAction('plate');
     if (edge(14)) this.onAction('order');
+    if (edge(8)) this.onAction('map');
     if (edge(9)) this.onAction('pause');
     if (edge(7)) this.onAction('click');
     this.padPrev = pressed;

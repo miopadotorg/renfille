@@ -193,6 +193,27 @@ const DECOR = {
     for (let i = 0; i < 5; i++) mesh(new THREE.SphereGeometry(0.15, 16, 12), plain('#6b4a24'), Math.cos(i * 1.26) * 0.22, -0.18, Math.sin(i * 1.26) * 0.22, crown);
     anim.push((t) => (crown.rotation.z = Math.sin(t * 0.8 + d.x) * 0.025));
   },
+  // A lighter fir for woods of hundreds: four skirts of boughs on a trunk.
+  tree(d, root) {
+    const h = d.h;
+    const trunk = plain('#4d3a2b', { roughness: 0.95 });
+    const needles = plain(d.snow ? '#3c5a4e' : d.dry ? '#8a8448' : '#42703a', { vertexColors: true, roughness: 0.92, emissive: d.snow ? '#0e1c18' : d.dry ? '#1c1a0a' : '#0f1d0b' });
+    const snow = plain('#e8f0f6', { vertexColors: true, roughness: 0.7 });
+    mesh(cyl(0.1, 0.27, h * 0.55, 8), trunk, d.x, d.y + h * 0.27, d.z, root);
+    for (let i = 0; i < 4; i++) {
+      const r = h * (0.29 - i * 0.052);
+      // The lowest skirt clears a standing soldier's eyes.
+      const y = d.y + h * (0.36 + i * 0.165);
+      const tier = mesh(boughs(1, 1, i), needles, d.x, y, d.z, root);
+      tier.scale.set(r, h * 0.3, r);
+      tier.rotation.y = d.turn + i * 1.9;
+      if (d.snow) {
+        const cap = mesh(boughs(1, 1, i + 4), snow, d.x, y + h * 0.15, d.z, root, false);
+        cap.scale.set(r * 0.5, h * 0.17, r * 0.5);
+        cap.rotation.y = tier.rotation.y;
+      }
+    }
+  },
   pine(d, root) {
     mesh(cyl(0.1, 0.24, 2.6, 16), plain('#4d382a'), d.x, 1.3, d.z, root);
     const needles = plain('#2f4f3e', { vertexColors: true, roughness: 0.9 });
@@ -362,6 +383,25 @@ function backdrop(map, root) {
   }
 }
 
+// Centres the sun's shadow box a little ahead of the camera, moving it in whole
+// shadow texels so that edges do not crawl.
+function shadowFollower(sun, lightDir, cover) {
+  const right = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), lightDir).normalize();
+  const up = new THREE.Vector3().crossVectors(lightDir, right);
+  const centre = new THREE.Vector3();
+  const ahead = new THREE.Vector3();
+  return (camera) => {
+    camera.getWorldDirection(ahead).setY(0).normalize();
+    centre.copy(camera.position).addScaledVector(ahead, cover * 0.55);
+    const texel = (cover * 2) / sun.shadow.mapSize.x;
+    const snap = (axis) => centre.addScaledVector(axis, Math.round(centre.dot(axis) / texel) * texel - centre.dot(axis));
+    snap(right);
+    snap(up);
+    sun.target.position.copy(centre);
+    sun.position.copy(lightDir).multiplyScalar(70).add(centre);
+  };
+}
+
 export function buildLevel(map, renderer, photo = null) {
   const root = new THREE.Group();
   const anim = [];
@@ -422,7 +462,7 @@ export function buildLevel(map, renderer, photo = null) {
     land.receiveShadow = true;
     land.castShadow = !!map.terrain;
     root.add(land);
-    const stones = mergedRocks(boulders, map.seed || 1);
+    const stones = mergedRocks(boulders, map.seed || 1, map.rockDetail);
     if (stones) {
       const m = new THREE.Mesh(stones, earth);
       m.castShadow = true;
@@ -447,8 +487,10 @@ export function buildLevel(map, renderer, photo = null) {
 
   const decor = new THREE.Group();
   for (const d of map.decor) DECOR[d.type]?.(d, decor, anim);
-  root.add(tileGroup(mergeByMaterial(decor)));
-  tileGroup(root);
+  const tile = map.tile || 18;
+  const reach = map.tile ? Math.ceil(map.halfD / tile) + 1 : 3;
+  root.add(tileGroup(mergeByMaterial(decor), tile, reach));
+  tileGroup(root, tile, reach);
   // Puddles, wet streets, ice and water.
   const mirrors = new Mirrors(map, map.decor, theme);
   root.add(mirrors.group);
@@ -485,8 +527,11 @@ export function buildLevel(map, renderer, photo = null) {
   const sun = new THREE.DirectionalLight(theme.sun.color, theme.sun.intensity);
   sun.position.copy(lightDir).multiplyScalar(70);
   sun.castShadow = true;
-  const reach = Math.max(map.halfW, map.halfD) * 1.25;
-  Object.assign(sun.shadow.camera, { left: -reach, right: reach, top: reach, bottom: -reach, near: 10, far: 160 });
+  // A big map keeps its shadow map sharp by moving it along with the camera.
+  const cover = map.shadowReach || Math.max(map.halfW, map.halfD) * 1.25;
+  Object.assign(sun.shadow.camera, { left: -cover, right: cover, top: cover, bottom: -cover, near: 10, far: 160 });
+  const follow = map.shadowReach ? shadowFollower(sun, lightDir, cover) : null;
+  if (follow) root.add(sun.target);
   sun.shadow.mapSize.set(2048, 2048);
   sun.shadow.bias = -0.0004;
   sun.shadow.normalBias = 0.035;
@@ -512,8 +557,9 @@ export function buildLevel(map, renderer, photo = null) {
     rotation,
     sunDir,
     mirrors,
-    update(t) {
+    update(t, camera) {
       for (const fn of anim) fn(t);
+      if (follow && camera) follow(camera);
     },
     dispose() {
       env.dispose();

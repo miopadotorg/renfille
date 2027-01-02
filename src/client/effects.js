@@ -273,6 +273,64 @@ export class Effects {
     }
   }
 
+  // A yellow fence round every battle zone, following the ground.
+  syncBattles(battles, world, time) {
+    this.battleMarks ||= new Map();
+    for (const [id, mark] of this.battleMarks) {
+      if (battles.some((b) => b.id === id)) continue;
+      this.root.remove(mark.group);
+      for (const m of mark.group.children) {
+        m.geometry.dispose();
+        m.material.dispose();
+      }
+      this.battleMarks.delete(id);
+    }
+    for (const b of battles) {
+      let mark = this.battleMarks.get(b.id);
+      if (!mark) {
+        const a = Math.atan2(b.z1 - b.z0, b.x1 - b.x0);
+        const outline = [];
+        const arc = (x, z, from) => {
+          for (let i = 0; i <= 24; i++) {
+            const t = from + (i / 24) * Math.PI;
+            outline.push([x + Math.cos(t) * b.r, z + Math.sin(t) * b.r]);
+          }
+        };
+        const side = (from, to) => {
+          for (let i = 1; i < 16; i++) outline.push([from[0] + ((to[0] - from[0]) * i) / 16, from[1] + ((to[1] - from[1]) * i) / 16]);
+        };
+        arc(b.x1, b.z1, a - Math.PI / 2);
+        const cos = Math.cos(a + Math.PI / 2) * b.r;
+        const sin = Math.sin(a + Math.PI / 2) * b.r;
+        side([b.x1 + cos, b.z1 + sin], [b.x0 + cos, b.z0 + sin]);
+        arc(b.x0, b.z0, a + Math.PI / 2);
+        side([b.x0 - cos, b.z0 - sin], [b.x1 - cos, b.z1 - sin]);
+        const ribbon = (height, opacity) => {
+          const points = [];
+          const index = [];
+          outline.forEach(([px, pz], i) => {
+            const x = Math.max(-world.halfW, Math.min(world.halfW, px));
+            const z = Math.max(-world.halfD, Math.min(world.halfD, pz));
+            const y = world.groundAt(x, z);
+            points.push(x, y + 0.04, z, x, y + height, z);
+            const j = ((i + 1) % outline.length) * 2;
+            index.push(i * 2, j, i * 2 + 1, j, j + 1, i * 2 + 1);
+          });
+          const geo = new THREE.BufferGeometry();
+          geo.setAttribute('position', new THREE.Float32BufferAttribute(points, 3));
+          geo.setIndex(index);
+          const mat = new THREE.MeshBasicMaterial({ color: '#ffd60a', transparent: true, opacity, depthWrite: false, side: THREE.DoubleSide });
+          return new THREE.Mesh(geo, mat);
+        };
+        mark = { group: new THREE.Group() };
+        mark.group.add(ribbon(0.18, 0.9), ribbon(1.3, 0.14));
+        this.root.add(mark.group);
+        this.battleMarks.set(b.id, mark);
+      }
+      mark.group.children[1].material.opacity = 0.12 + Math.sin(time * 4) * 0.05;
+    }
+  }
+
   // Weapons lying where their owners fell.
   syncDrops(list, time) {
     const alive = new Set();

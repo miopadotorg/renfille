@@ -12,6 +12,8 @@ export class Terrain {
     this.rows = Math.round((halfD * 2) / cell) + 1;
     this.heights = heights;
     this.max = heights.reduce((a, b) => Math.max(a, b), 0);
+    // How finely a ray feels for the ground, in metres.
+    this.stride = 0.4;
   }
 
   at(ix, iz) {
@@ -28,7 +30,14 @@ export class Terrain {
   }
 
   heightAt(x, z) {
-    const [ix, iz, fx, fz] = this.locate(x, z);
+    let u = (x + this.halfW) / this.cell;
+    let v = (z + this.halfD) / this.cell;
+    u = u < 0 ? 0 : u > this.cols - 1.000001 ? this.cols - 1.000001 : u;
+    v = v < 0 ? 0 : v > this.rows - 1.000001 ? this.rows - 1.000001 : v;
+    const ix = u | 0;
+    const iz = v | 0;
+    const fx = u - ix;
+    const fz = v - iz;
     if (fx + fz <= 1) {
       const h = this.at(ix, iz);
       return h + (this.at(ix + 1, iz) - h) * fx + (this.at(ix, iz + 1) - h) * fz;
@@ -61,7 +70,7 @@ export class Terrain {
     if (from > to) return null;
     if (above(from) < 0) return from;
     for (let t = from; t < to;) {
-      const next = Math.min(to, t + 0.4);
+      const next = Math.min(to, t + this.stride);
       if (above(next) < 0) {
         let lo = t;
         let hi = next;

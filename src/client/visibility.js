@@ -2,6 +2,7 @@
 // not drawn. It errs towards "seen": sample points are set wider than the body,
 // so a soldier appears just before they round a corner, not after.
 import * as THREE from 'three';
+import { World } from '../sim/world.js';
 
 const SHRINK = 0.03;
 
@@ -11,15 +12,17 @@ export class Visibility {
     this.matrix = new THREE.Matrix4();
     this.sphere = new THREE.Sphere();
     this.eye = new THREE.Vector3();
-    this.boxes = [];
-    this.terrain = null;
+    this.occluders = null;
   }
 
-  setMap(map, world) {
-    this.terrain = world.terrain;
+  setMap(map) {
     // Only plain blocks hide things. Barrels, tanks and rocks are rounder than
-    // their collision boxes, so they are left out.
-    this.boxes = map.boxes.filter((b) => !b.ghost && !b.hidden && !b.shape);
+    // their collision boxes, so they are left out. The rest are shrunk a
+    // touch, and gridded so that long sight lines stay cheap.
+    const boxes = map.boxes.filter((b) => !b.ghost && !b.hidden && !b.shape).map((b) => ({
+      x0: b.x0 + SHRINK, x1: b.x1 - SHRINK, y0: b.y0 + SHRINK, y1: b.y1 - SHRINK, z0: b.z0 + SHRINK, z1: b.z1 - SHRINK,
+    }));
+    this.occluders = new World(boxes, map.halfW, map.halfD, map.terrain);
   }
 
   look(camera) {
@@ -41,31 +44,11 @@ export class Visibility {
     const dx = x - ox;
     const dy = y - oy;
     const dz = z - oz;
-    const ix = 1 / (dx || 1e-12);
-    const iy = 1 / (dy || 1e-12);
-    const iz = 1 / (dz || 1e-12);
-    for (let i = 0; i < this.boxes.length; i++) {
-      const b = this.boxes[i];
-      let t0 = (b.x0 + SHRINK - ox) * ix;
-      let t1 = (b.x1 - SHRINK - ox) * ix;
-      let near = Math.min(t0, t1);
-      let far = Math.max(t0, t1);
-      t0 = (b.y0 + SHRINK - oy) * iy;
-      t1 = (b.y1 - SHRINK - oy) * iy;
-      near = Math.max(near, Math.min(t0, t1));
-      far = Math.min(far, Math.max(t0, t1));
-      t0 = (b.z0 + SHRINK - oz) * iz;
-      t1 = (b.z1 - SHRINK - oz) * iz;
-      near = Math.max(near, Math.min(t0, t1));
-      far = Math.min(far, Math.max(t0, t1));
-      if (near <= far && near > 0 && near < 1) return false;
-    }
-    if (this.terrain) {
-      const len = Math.hypot(dx, dy, dz) || 1;
-      const t = this.terrain.raycast(ox, oy, oz, dx / len, dy / len, dz / len, len);
-      if (t !== null && t < len - 0.3) return false;
-    }
-    return true;
+    const len = Math.hypot(dx, dy, dz);
+    if (len < 0.01) return true;
+    const hit = this.occluders.raycast(ox, oy, oz, dx / len, dy / len, dz / len, len);
+    // Ground met right at the far end is the ground being stood on.
+    return !hit || (hit.terrain && hit.t > len - 0.3);
   }
 
   // Whether any part of a soldier standing at `pos` shows.
@@ -77,11 +60,13 @@ export class Visibility {
     const d = Math.hypot(dx, dz) || 1;
     const sx = (-dz / d) * 0.8;
     const sz = (dx / d) * 0.8;
-    return this.clear(x, y + height * 0.75, z)
+    if (this.clear(x, y + height * 0.75, z)
       || this.clear(x, y + height + 0.12, z)
       || this.clear(x + sx, y + height * 0.75, z + sz)
-      || this.clear(x - sx, y + height * 0.75, z - sz)
-      || this.clear(x + sx, y + 0.4, z + sz)
+      || this.clear(x - sx, y + height * 0.75, z - sz)) return true;
+    // Far off, the lower half is not worth the extra looks.
+    if (d > 50) return false;
+    return this.clear(x + sx, y + 0.4, z + sz)
       || this.clear(x - sx, y + 0.4, z - sz)
       || this.clear(x - Math.sin(yaw) * 0.7, y + height * 0.7, z - Math.cos(yaw) * 0.7)
       || this.clear(x, y + 0.2, z);

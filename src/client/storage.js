@@ -3,7 +3,7 @@ const KEY = 'renfille.v2';
 
 export const DEFAULT_SETTINGS = {
   sensitivity: 1, adsSensitivity: 0.8, fov: 92, invertY: false, volume: 0.8, sfx: 1, music: 0.6,
-  announcer: true, hrtf: true, quality: 'auto', dynamicRes: true, motionBlur: true, showFps: false, killcam: true, autoFire: true, toggleAds: false, toggleCrouch: false,
+  announcer: true, hrtf: true, quality: 'auto', dynamicRes: true, motionBlur: true, showFps: false, killcam: true, zoneMap: true, autoFire: true, toggleAds: false, toggleCrouch: false,
 };
 
 export const DEFAULT_CHOICE = {

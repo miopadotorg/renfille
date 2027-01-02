@@ -35,6 +35,17 @@ html, body {
 #hud { position: fixed; inset: 0; pointer-events: none; text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85); }
 #hud > * { position: absolute; }
 #overlay { inset: 0; width: 100%; height: 100%; }
+#zonemap { position: fixed; z-index: 5; left: 50%; top: 57%; touch-action: none; user-select: none; transform: translate(-50%, -50%); background: rgba(8, 12, 18, 0.9); border: 1px solid rgba(255, 255, 255, 0.25); border-radius: 8px; padding: 8px; text-align: center; }
+#zonemap[hidden] { display: none; }
+#zonemap canvas { display: block; margin: 0 auto; cursor: crosshair; touch-action: none; }
+#zonemap b { display: block; max-width: 420px; min-width: 260px; margin: 0 auto 6px; padding: 0 30px; font-size: 13px; }
+#zonemap button { position: absolute; right: 6px; top: 6px; width: 30px; height: 30px; border: 0; border-radius: 6px; background: rgba(255, 255, 255, 0.12); color: #fff; cursor: pointer; }
+#zonemap i.war { background: #ffd60a; }
+#zonemap small { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 6px; margin-top: 6px; max-width: 100%; font-size: 12px; }
+#zonemap i { width: 11px; height: 11px; border-radius: 50%; margin-left: 8px; }
+#zonemap i.us { background: #39c6ff; }
+#zonemap i.them { background: #ff5a36; }
+#zonemap span { opacity: 0.65; margin-left: 10px; }
 #vignette {
   inset: 0; opacity: 0;
   background: radial-gradient(ellipse at center, rgba(120, 0, 0, 0) 42%, rgba(150, 10, 0, 0.55) 76%, rgba(90, 0, 0, 0.92) 100%);
@@ -84,6 +95,7 @@ html, body {
 #banner span { font-size: 14px; opacity: 0.85; }
 #banner.ally b { color: var(--blue); }
 #banner.foe b { color: var(--red); }
+#banner.warn b { color: #ffd60a; }
 #medals { left: 0; right: 0; top: 30%; text-align: center; }
 #medals div {
   display: inline-block; padding: 4px 16px; font-weight: 800; letter-spacing: 0.16em; text-transform: uppercase; color: var(--gold);
@@ -147,6 +159,7 @@ tr.me { background: rgba(255, 210, 63, 0.16); }
 tr.dead { opacity: 0.45; }
 /* Big squads: tighter rows, and scroll if the screen is still too short. */
 table.crowd td { padding: 1px 6px; font-size: 12px; }
+tr.rest td { text-align: left; opacity: 0.55; font-style: italic; }
 /* On the end screen the two big squads sit side by side. */
 .boards.split { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 0 18px; }
 #scoreboard { max-height: 96vh; overflow-y: auto; }
@@ -251,10 +264,11 @@ details summary { cursor: pointer; padding: 6px 0; font-weight: 700; }
 #touch .t-melee { right: 24px; bottom: 268px; width: 52px; height: 52px; }
 #touch .t-use { right: 92px; bottom: 268px; width: 52px; height: 52px; }
 #touch .t-fire2 { left: 22px; top: 44%; }
-#touch .t-pause, #touch .t-order, #touch .t-score { top: 10px; width: 44px; height: 34px; border-radius: 6px; font-size: 10px; }
+#touch .t-pause, #touch .t-order, #touch .t-score, #touch .t-map { top: 10px; width: 44px; height: 34px; border-radius: 6px; font-size: 10px; }
 #touch .t-pause { left: 142px; }
 #touch .t-order { left: 192px; }
 #touch .t-score { left: 242px; }
+#touch .t-map { left: 292px; }
 body:not(.can-take) #touch .t-use { display: none; }
 .stick { position: absolute; width: 124px; height: 124px; margin: -62px 0 0 -62px; border-radius: 50%; border: 2px solid rgba(255, 255, 255, 0.3); pointer-events: none; }
 .stick i { position: absolute; left: 36px; top: 36px; width: 52px; height: 52px; border-radius: 50%; background: rgba(255, 255, 255, 0.4); }

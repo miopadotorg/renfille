@@ -8,6 +8,52 @@ import { WEAPONS } from '../sim/weapons.js';
 
 const BLUE = '#39c6ff';
 const RED = '#ff5a36';
+// Across, in metres: the patch of ground each soldier marks on the zone map.
+export const ZONE_DIAMETER = 5;
+
+const YELLOW = '#ffd60a';
+
+// The outline of a battle zone: a line with round ends.
+function zonePath(g, b) {
+  const a = Math.atan2(b.z1 - b.z0, b.x1 - b.x0);
+  g.beginPath();
+  g.arc(b.x1, b.z1, b.r, a - Math.PI / 2, a + Math.PI / 2);
+  g.arc(b.x0, b.z0, b.r, a + Math.PI / 2, a + Math.PI * 1.5);
+  g.closePath();
+}
+
+// A blue circle under you and your squad, a red one under every enemy.
+function soldierZones(g, soldiers, team) {
+  g.lineWidth = 0.25;
+  for (const s of soldiers) {
+    if (!s.alive) continue;
+    g.fillStyle = g.strokeStyle = s.team === team ? BLUE : RED;
+    g.beginPath();
+    g.arc(s.pos.x, s.pos.z, ZONE_DIAMETER / 2, 0, Math.PI * 2);
+    g.globalAlpha = 0.38;
+    g.fill();
+    g.globalAlpha = 0.9;
+    g.stroke();
+  }
+  g.globalAlpha = 1;
+}
+
+// A pointer for one soldier, `size` times its usual couple of metres.
+function arrow(g, s, color, size = 1) {
+  g.save();
+  g.translate(s.pos.x, s.pos.z);
+  g.rotate(-s.yaw);
+  g.scale(size, size);
+  g.fillStyle = color;
+  g.beginPath();
+  g.moveTo(0, -1.05);
+  g.lineTo(0.7, 0.75);
+  g.lineTo(0, 0.35);
+  g.lineTo(-0.7, 0.75);
+  g.closePath();
+  g.fill();
+  g.restore();
+}
 const $ = (id) => document.getElementById(id);
 export const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 
@@ -17,11 +63,13 @@ export const weaponName = (id) => WEAPONS[id]?.name || WEAPON_NAMES[id] || id;
 export function scoreboardHtml(match) {
   const me = match.player;
   const table = (team, title) => {
-    const rows = match.soldiers
-      .filter((s) => s.team === team)
-      .sort((a, b) => b.score - a.score)
+    const all = match.soldiers.filter((s) => s.team === team).sort((a, b) => b.score - a.score);
+    // Past ten a side, the best ten are listed, and always yourself.
+    const shown = all.length > 10 ? all.filter((s, i) => i < 10 || s === me) : all;
+    const rest = all.length - shown.length;
+    const rows = shown
       .map((s) => `<tr class="${s === me ? 'me' : ''} ${s.alive ? '' : 'dead'}"><td>${esc(s.name)}</td><td>${s.score}</td><td>${s.kills}</td><td>${s.deaths}</td><td>${s.assists}</td></tr>`)
-      .join('');
+      .join('') + (rest ? `<tr class="rest"><td colspan="5">and ${rest} more</td></tr>` : '');
     return `<table class="team${team === (me?.team ?? 0) ? 0 : 1}${match.teamSize > 5 ? ' crowd' : ''}"><caption><span>${title}</span><b>${match.mode.score[team]}</b></caption>
       <thead><tr><th>Operator</th><th>Score</th><th>K</th><th>D</th><th>A</th></tr></thead><tbody>${rows}</tbody></table>`;
   };
@@ -37,6 +85,16 @@ export class Hud {
     this.g = this.canvas.getContext('2d');
     this.radar = $('minimap');
     this.rg = this.radar.getContext('2d');
+    this.full = $('zonemap');
+    this.fg = this.full.querySelector('canvas').getContext('2d');
+    this.fullNote = this.full.querySelector('b');
+    // Who holds what, one pixel to a cell.
+    this.land = document.createElement('canvas');
+    this.peekT = 0;
+    this.drag = null;
+    this.onMapClose = () => {};
+    this.full.querySelector('button').addEventListener('click', () => this.onMapClose());
+    this.bindDrag(this.fg.canvas);
     this.v = new THREE.Vector3();
     this.reset();
     window.addEventListener('resize', () => this.resize());
@@ -71,6 +129,9 @@ export class Hud {
     $('banner').className = '';
     $('death').hidden = true;
     $('scoreboard').hidden = true;
+    this.closeMap();
+    this.match = match;
+    this.landVersion = -1;
     if (match) this.prepareMap(match.map);
   }
 
@@ -98,6 +159,8 @@ export class Hud {
       g.fillStyle = b.y0 - base > 2 ? 'rgba(130,150,165,0.25)' : tall ? '#9fb0bd' : '#5d6e7c';
       g.fillRect((b.x0 + map.halfW) * s, (b.z0 + map.halfD) * s, (b.x1 - b.x0) * s, (b.z1 - b.z0) * s);
     }
+    g.fillStyle = '#4f6a55';
+    for (const d of map.decor) if (d.type === 'tree') g.fillRect((d.x + map.halfW - 0.8) * s, (d.z + map.halfD - 0.8) * s, 1.6 * s, 1.6 * s);
     this.mapImage = c;
     this.mapScale = s;
     this.map = map;
@@ -109,7 +172,147 @@ export class Hud {
     $(id).innerHTML = value;
   }
 
+  // Dragging on the full map marks out a battle zone.
+  bindDrag(canvas) {
+    const at = (e) => {
+      const box = canvas.getBoundingClientRect();
+      return {
+        x: ((e.clientX - box.left) / box.width - 0.5) * this.map.halfW * 2,
+        z: ((e.clientY - box.top) / box.height - 0.5) * this.map.halfD * 2,
+      };
+    };
+    canvas.addEventListener('pointerdown', (e) => {
+      if (e.button > 0 || !this.match?.player) return;
+      e.preventDefault();
+      canvas.setPointerCapture(e.pointerId);
+      // Touching it during the opening look keeps it open.
+      this.peekT = 0;
+      const p = at(e);
+      this.drag = { from: p, to: p };
+    });
+    canvas.addEventListener('pointermove', (e) => {
+      if (this.drag) this.drag.to = at(e);
+    });
+    canvas.addEventListener('pointerup', (e) => {
+      if (!this.drag) return;
+      const { from } = this.drag;
+      this.drag = null;
+      const zone = this.match.territory.call(this.match.player.team, from, at(e));
+      this.fullNote.textContent = zone ? 'Battle zone set. Your squad is moving in.' : 'That ground is already yours. Drag into the red.';
+    });
+    canvas.addEventListener('pointercancel', () => (this.drag = null));
+  }
+
+  get mapOpen() {
+    return !this.full.hidden;
+  }
+
+  // Opened or closed by the player. Returns whether it is now open for use.
+  toggleMap() {
+    const open = this.full.hidden || this.peekT > 0;
+    this.peekT = 0;
+    this.full.hidden = !open;
+    if (open) this.hintMap();
+    else this.drag = null;
+    return open;
+  }
+
+  hintMap() {
+    this.fullNote.textContent = 'Drag from your blue side into the red to start a battle there.';
+  }
+
+  // A short look at the field as a match begins.
+  peek(seconds) {
+    this.hintMap();
+    this.peekT = seconds;
+    this.full.hidden = false;
+  }
+
+  closeMap() {
+    this.peekT = 0;
+    this.drag = null;
+    this.full.hidden = true;
+  }
+
+  // Territory in the viewer's colours, then any battle zones.
+  drawGround(g, team, line) {
+    const t = this.match.territory;
+    const land = this.land;
+    if (land.width !== t.cols || land.height !== t.rows || this.landVersion !== t.version || this.landTeam !== team) {
+      land.width = t.cols;
+      land.height = t.rows;
+      const lg = land.getContext('2d');
+      const image = lg.createImageData(t.cols, t.rows);
+      const mine = [57, 198, 255, 80];
+      const theirs = [255, 90, 54, 80];
+      const fought = [255, 214, 10, 200];
+      for (let i = 0; i < t.owner.length; i++) image.data.set(t.standing[i] === 3 ? fought : t.owner[i] === team ? mine : theirs, i * 4);
+      lg.putImageData(image, 0, 0);
+      this.landVersion = t.version;
+      this.landTeam = team;
+    }
+    g.drawImage(land, -t.halfW, -t.halfD, t.cols * t.cell, t.rows * t.cell);
+    g.strokeStyle = g.fillStyle = YELLOW;
+    g.lineWidth = line;
+    for (const b of t.battles) {
+      zonePath(g, b);
+      g.globalAlpha = 0.5;
+      g.fill();
+      g.globalAlpha = 1;
+      g.stroke();
+    }
+  }
+
+  drawFullMap(dt, match, me) {
+    if (this.peekT > 0 && (this.peekT -= dt) <= 0) this.closeMap();
+    if (this.full.hidden) return;
+    const { halfW, halfD } = this.map;
+    const canvas = this.fg.canvas;
+    const scale = Math.min((window.innerWidth * 0.92) / (halfW * 2), (window.innerHeight * 0.6) / (halfD * 2));
+    const ratio = Math.min(2, window.devicePixelRatio || 1);
+    const w = Math.round(halfW * 2 * scale * ratio);
+    const h = Math.round(halfD * 2 * scale * ratio);
+    if (canvas.width !== w || canvas.height !== h) {
+      canvas.width = w;
+      canvas.height = h;
+      canvas.style.width = `${w / ratio}px`;
+      canvas.style.height = `${h / ratio}px`;
+    }
+    const g = this.fg;
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.clearRect(0, 0, w, h);
+    g.setTransform(scale * ratio, 0, 0, scale * ratio, w / 2, h / 2);
+    g.drawImage(this.mapImage, -halfW, -halfD, halfW * 2, halfD * 2);
+    this.drawGround(g, me.team, 2 / scale);
+    if (this.drag) {
+      g.strokeStyle = YELLOW;
+      g.lineWidth = 2 / scale;
+      g.setLineDash([6 / scale, 4 / scale]);
+      zonePath(g, match.territory.shape(this.drag.from, this.drag.to));
+      g.stroke();
+      g.setLineDash([]);
+    }
+    // Marks keep a readable size on screen however big the field is.
+    const px = 1 / scale;
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.font = `bold ${13 * px}px system-ui, sans-serif`;
+    for (const z of match.mode.zones) {
+      g.strokeStyle = g.fillStyle = z.owner < 0 ? '#fff' : z.owner === me.team ? BLUE : RED;
+      g.lineWidth = 2 * px;
+      g.beginPath();
+      g.arc(z.x, z.z, z.r, 0, Math.PI * 2);
+      g.stroke();
+      g.fillText(z.name, z.x, z.z - z.r - 9 * px);
+    }
+    soldierZones(g, match.soldiers, me.team);
+    const size = Math.max(1, 3 * px);
+    for (const s of match.soldiers) if (s.alive && s !== me) arrow(g, s, '#fff', size * 0.75);
+    if (me.alive) arrow(g, me, '#ffd23f', size * 1.5);
+  }
+
   show(on) {
+    if (!on) this.closeMap();
     this.root.hidden = !on;
   }
 
@@ -215,11 +418,13 @@ export class Hud {
     this.set('score-them', String(mode.score[1 - team]));
     this.set('clock', `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`);
     const def = MODES.find((m) => m.id === match.opts.modeId);
-    this.set('modeline', `${esc(def.name)} · ${mode.round ? `Round ${mode.round} · first to ${mode.limit}` : `first to ${mode.limit}`}${mode.overtime ? ' · OVERTIME' : ''}`);
+    this.set('modeline', `${esc(def.name)} · ${mode.round ? `Round ${mode.round} · first to ${mode.limit}` : `first to ${mode.limit}`}${mode.overtime ? ' · OVERTIME' : ''} · ground ${Math.round(match.territory.share(team) * 100)}%`);
     $('bar-us').style.width = `${Math.min(100, (mode.score[team] / mode.limit) * 100)}%`;
     $('bar-them').style.width = `${Math.min(100, (mode.score[1 - team] / mode.limit) * 100)}%`;
     const alive = [0, 1].map((k) => match.soldiers.filter((s) => s.team === k).map((s) => `<i class="${s.alive ? '' : 'off'}"></i>`).join(''));
     $('top').classList.toggle('crowd', match.teamSize > 5);
+    // Big squads get a head count in place of a row of pips.
+    if (match.teamSize > 10) for (const k of [0, 1]) alive[k] = `<b>${match.soldiers.filter((s) => s.team === k && s.alive).length}/${match.teamSize}</b>`;
     this.set('pips-us', mode.respawn ? '' : alive[team]);
     this.set('pips-them', mode.respawn ? '' : alive[1 - team]);
 
@@ -255,6 +460,43 @@ export class Hud {
     this.set('fps', this.settings.showFps ? `${fps} fps` : '');
 
     const ads = viewer.adsT || 0;
+
+    // Where the fighting is wanted.
+    for (const b of match.territory.battles) {
+      const y0 = match.world.groundAt(b.x1, b.z1) + 3.2;
+      const p = this.project(camera, b.x1, y0, b.z1);
+      let { x, y } = p;
+      const pad = 46;
+      if (p.behind || x < pad || x > w - pad || y < pad || y > h - pad) {
+        const a = Math.atan2(-p.view.y, p.view.x);
+        x = clamp(w / 2 + Math.cos(a) * w, pad, w - pad);
+        y = clamp(h / 2 + Math.sin(a) * w, pad + 60, h - pad - 90);
+      }
+      g.globalAlpha = Math.hypot(x - w / 2, y - h / 2) < 70 ? 0.35 : 0.95;
+      g.fillStyle = 'rgba(10,14,20,0.7)';
+      g.strokeStyle = YELLOW;
+      g.lineWidth = 2;
+      g.beginPath();
+      g.moveTo(x, y - 17);
+      g.lineTo(x + 17, y + 13);
+      g.lineTo(x - 17, y + 13);
+      g.closePath();
+      g.fill();
+      g.stroke();
+      g.fillStyle = YELLOW;
+      g.font = 'bold 15px system-ui, sans-serif';
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      g.fillText('!', x, y + 3);
+      g.font = 'bold 11px system-ui, sans-serif';
+      g.fillText(`FIGHT ${Math.round(Math.hypot(b.x1 - viewer.pos.x, b.z1 - viewer.pos.z))}m`, x, y + 25);
+      // Which way it is going.
+      if (b.progress) {
+        g.fillStyle = (b.progress > 0 ? 0 : 1) === team ? BLUE : RED;
+        g.fillRect(x - 20, y + 33, 40 * Math.abs(b.progress), 4);
+      }
+      g.globalAlpha = 1;
+    }
 
     // Objective markers.
     for (const z of mode.zones) {
@@ -301,6 +543,8 @@ export class Hud {
     g.textBaseline = 'alphabetic';
     for (const s of match.soldiers) {
       if (s === viewer || s.team !== team || !s.alive) continue;
+      // In a big squad only those close by are named.
+      if (match.teamSize > 10 && dist3(viewer.pos, s.pos) > 30) continue;
       const p = this.project(camera, s.pos.x, s.pos.y + s.height + 0.35, s.pos.z);
       if (p.behind) continue;
       g.globalAlpha = match.world.lineOfSight(viewer.eye(), s.chest()) ? 0.95 : 0.45;
@@ -418,6 +662,7 @@ export class Hud {
     if (this.bannerT <= 0) $('banner').className = '';
 
     this.drawRadar(dt, match, viewer, yaw);
+    this.drawFullMap(dt, match, viewer);
   }
 
   enemyUnderCrosshair(match, me) {
@@ -438,7 +683,7 @@ export class Hud {
     const g = this.rg;
     const size = this.radar.width;
     const c = size / 2;
-    const zoom = size / 30; // pixels per metre
+    const zoom = size / (this.map.big ? 60 : 30); // pixels per metre
     g.clearRect(0, 0, size, size);
     g.save();
     g.beginPath();
@@ -451,6 +696,7 @@ export class Hud {
     g.scale(zoom, zoom);
     g.translate(-me.pos.x, -me.pos.z);
     g.drawImage(this.mapImage, -this.map.halfW, -this.map.halfD, this.map.halfW * 2, this.map.halfD * 2);
+    this.drawGround(g, me.team, 0.4);
 
     for (const z of match.mode.zones) {
       g.strokeStyle = z.owner < 0 ? '#fff' : z.owner === me.team ? BLUE : RED;
@@ -464,25 +710,15 @@ export class Hud {
       if (t - dt <= 0) this.pings.delete(id);
       else this.pings.set(id, t - dt);
     }
-    const arrow = (s, color, alpha) => {
-      g.save();
-      g.translate(s.pos.x, s.pos.z);
-      g.rotate(-s.yaw);
-      g.globalAlpha = alpha;
-      g.fillStyle = color;
-      g.beginPath();
-      g.moveTo(0, -1.05);
-      g.lineTo(0.7, 0.75);
-      g.lineTo(0, 0.35);
-      g.lineTo(-0.7, 0.75);
-      g.closePath();
-      g.fill();
-      g.restore();
-    };
+    // With the zone map on, everyone has a circle and an arrow. Without it,
+    // enemies show only when a sweep or their own gunfire gives them away.
+    const zones = this.settings.zoneMap;
+    if (zones) soldierZones(g, match.soldiers, me.team);
     for (const s of match.soldiers) {
       if (!s.alive || s === me) continue;
-      if (s.team === me.team) arrow(s, BLUE, 1);
-      else if (match.recon[me.team] > 0 && s.perk !== 'ghost') arrow(s, RED, 1);
+      if (zones) arrow(g, s, '#fff');
+      else if (s.team === me.team) arrow(g, s, BLUE);
+      else if (match.recon[me.team] > 0 && s.perk !== 'ghost') arrow(g, s, RED);
       else if (this.pings.has(s.id)) {
         g.globalAlpha = Math.min(1, this.pings.get(s.id));
         g.fillStyle = RED;

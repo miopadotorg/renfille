@@ -46,7 +46,9 @@ export class BotBrain {
     this.pitch = 0;
     this.perceiveT = this.soldier.id * 0.011;
     this.objectiveT = 0;
+    this.seenBy = [];
     this.goal = null;
+    this.post = null;
     this.goalZone = null;
     this.patrol = null;
     this.cover = null;
@@ -102,6 +104,17 @@ export class BotBrain {
     const s = this.soldier;
     const skill = this.skill;
     const eye = s.eye();
+    // In a crowd only the nearest few in view are looked at closely.
+    let near = null;
+    if (match.crowded) {
+      near = new Set(match.soldiers
+        .filter((e) => e.team !== s.team && e.alive)
+        .map((e) => [e, dist3(s.pos, e.pos)])
+        .filter(([e, d]) => d < skill.view && (d < 2.5 || Math.abs(wrapAngle(Math.atan2(-(e.pos.x - s.pos.x), -(e.pos.z - s.pos.z)) - this.yaw)) < skill.fov * 0.7))
+        .sort((a, b) => a[1] - b[1])
+        .slice(0, 8)
+        .map(([e]) => e));
+    }
     for (const e of match.soldiers) {
       if (e.team === s.team) continue;
       if (!e.alive) {
@@ -112,7 +125,7 @@ export class BotBrain {
       const d = dist3(s.pos, e.pos);
       let part = null;
       let off = 0;
-      if (d < skill.view) {
+      if (d < skill.view && (!near || near.has(e))) {
         off = Math.abs(wrapAngle(Math.atan2(-(e.pos.x - s.pos.x), -(e.pos.z - s.pos.z)) - this.yaw));
         const wide = match.time - m.seen < 1.2 ? 1.35 : 1;
         if (off < (skill.fov / 2) * wide || d < 2.5) {
@@ -143,6 +156,8 @@ export class BotBrain {
         m.seen = m.known = match.time;
         for (const ally of match.bots) {
           if (ally === this || ally.soldier.team !== s.team || !ally.soldier.alive) continue;
+          // Across a big map, word only reaches those nearby.
+          if (match.map.big && dist2D(ally.soldier.pos, s.pos) > 45) continue;
           const am = ally.mem(e);
           if (!am.visible && match.time - am.known > 0.8) ally.alert(e, e.pos, 2, 0.3);
         }
@@ -235,23 +250,50 @@ export class BotBrain {
     const match = this.match;
     this.repathT -= dt;
     const moved = this.pathGoal ? dist2D(goal, this.pathGoal) + Math.abs(goal.y - this.pathGoal.y) : Infinity;
-    if (!this.path || this.repathT <= 0 || moved > 2) {
+    const big = match.map.big;
+    if ((!this.path || this.repathT <= 0 || moved > (big ? 5 : 2)) && (!big || match.pathBudget-- > 0)) {
       // Teammates favour different routes so the squad does not bunch up.
       const lane = (this.role - 1) * 9;
-      this.path = match.nav.findPath(s.pos, goal, (n) => {
+      // A long march is planned a stretch at a time.
+      // Each soldier swings a little wide of the straight line, so that fifty
+      // of them cross the field as a front instead of a queue.
+      let to = goal;
+      const far = dist2D(s.pos, goal);
+      if (big && far > 24) {
+        const step = Math.min(36, far - 10);
+        const wide = (((s.id * 7) % 13) - 6) * 2.6 * Math.min(1, (far - 24) / 25);
+        const dx = (goal.x - s.pos.x) / far;
+        const dz = (goal.z - s.pos.z) / far;
+        const edge = match.map.halfW - 4;
+        const x = Math.max(-edge, Math.min(edge, s.pos.x + dx * step - dz * wide));
+        const z = s.pos.z + dz * step + dx * wide;
+        to = { x, y: match.world.groundAt(x, z), z };
+      }
+      this.path = match.nav.findPath(s.pos, to, (n) => {
         let cost = 0;
         if (lane && Math.abs(n.x - lane) < 4) cost -= 0.15;
         return cost;
       });
       this.pathGoal = { ...goal };
       this.pathIdx = 1;
-      this.repathT = 2.5 + match.rng() * 1.5;
+      this.repathT = (big ? 5 : 2.5) + match.rng() * 1.5;
     }
-    if (!this.path) return 0;
+    if (!this.path) {
+      // Still waiting for a turn to plan: head straight there.
+      const d = dist2D(s.pos, goal);
+      if (big && d > 1) {
+        const dx = (goal.x - s.pos.x) / d;
+        const dz = (goal.z - s.pos.z) / d;
+        if (this.canStep(dx, dz)) this.wish = { x: dx, z: dz };
+      }
+      return big ? d : 0;
+    }
     let node = this.path[this.pathIdx];
     while (node && dist2D(s.pos, node) < 0.38 && Math.abs(s.pos.y - node.y) < 0.7) node = this.path[++this.pathIdx];
     if (!node) {
       const d = dist2D(s.pos, goal);
+      // The end of one stretch: plan the next.
+      if (big && d > 3) this.repathT = 0;
       if (d > 0.5 && Math.abs(goal.y - s.pos.y) < 1) {
         const dx = (goal.x - s.pos.x) / d;
         const dz = (goal.z - s.pos.z) / d;
@@ -510,7 +552,7 @@ export class BotBrain {
     if (lead) {
       const d = dist2D(s.pos, lead.pos);
       const ordered = this.goal?.kind === 'follow' || this.goal?.kind === 'hold';
-      const committed = this.goal?.kind === 'capture' && d > 14;
+      const committed = (this.goal?.kind === 'capture' || this.goal?.kind === 'battle') && d > 14;
       if (!ordered && !committed && match.time - lead.known < skill.memory) {
         dest = lead.pos;
         hunting = true;
@@ -603,14 +645,20 @@ export class BotBrain {
         return { x: p.x + this.offset.x, y: p.y, z: p.z + this.offset.z, r: 1.6, kind: 'hold' };
       }
     }
+    // A battle zone calls everyone in, bar the one in three minding the flags.
+    if (!match.mode.zones.length || this.role !== 0 || match.teamSize < 3) {
+      const battle = match.territory.goalFor(this);
+      if (battle) return battle;
+    }
     const objective = match.mode.objective(this);
     if (objective) return objective;
     // Deathmatch: roam between hot spots, drifting towards the enemy side.
     if (!this.patrol || dist2D(s.pos, this.patrol) < 2 || match.time > this.patrol.until) {
-      const spots = match.map.hotspots;
-      const spawn = match.map.spawns[1 - s.team][match.rng.int(3)];
-      const p = match.rng.chance(0.2) ? spawn : spots[match.rng.int(spots.length)];
-      this.patrol = { x: p.x, y: p.y, z: p.z, r: 2, kind: 'patrol', until: match.time + 14 };
+      const map = match.map;
+      const spots = map.core && match.rng.chance(0.8) ? map.core : map.hotspots;
+      const spawn = map.spawns[1 - s.team][match.rng.int(3)];
+      const p = match.rng.chance(map.big ? 0.05 : 0.2) ? spawn : spots[match.rng.int(spots.length)];
+      this.patrol = { x: p.x, y: p.y, z: p.z, r: map.big ? 5 : 2, kind: 'patrol', until: match.time + (map.big ? 40 : 14) };
     }
     return this.patrol;
   }
@@ -623,8 +671,9 @@ export class BotBrain {
 
     this.perceiveT -= dt;
     if (this.perceiveT <= 0) {
-      this.perceiveT += 1 / 15;
-      this.perceive(1 / 15);
+      const every = match.crowded ? 1 / 8 : 1 / 15;
+      this.perceiveT += every;
+      this.perceive(every);
     } else if (match.sounds.length) {
       for (const sound of match.sounds) {
         const e = sound.soldier;

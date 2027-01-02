@@ -2,6 +2,8 @@
 // queries and a slab-test raycast. The floor is the plane y = 0, or a heightfield.
 
 const CELL = 4;
+// Past this many boxes a ray only tests the ones in the grid cells it crosses.
+const MANY = 220;
 
 export class World {
   constructor(boxes, halfW, halfD, terrain = null) {
@@ -66,6 +68,41 @@ export class World {
     return best;
   }
 
+  // The boxes in the cells under a ray, nearest cells first, stopping once
+  // nothing further on could be closer than `reach(t)` says.
+  alongRay(ox, oz, dx, dz, maxDist, test) {
+    const stamp = (this.stamp = (this.stamp || 0) + 1);
+    let c = Math.floor((ox + this.halfW) / CELL) + 1;
+    let r = Math.floor((oz + this.halfD) / CELL) + 1;
+    const stepC = dx > 0 ? 1 : -1;
+    const stepR = dz > 0 ? 1 : -1;
+    let nextX = dx ? ((c - (dx > 0 ? 0 : 1)) * CELL - this.halfW - ox) / dx : Infinity;
+    let nextZ = dz ? ((r - (dz > 0 ? 0 : 1)) * CELL - this.halfD - oz) / dz : Infinity;
+    const overX = dx ? CELL / Math.abs(dx) : Infinity;
+    const overZ = dz ? CELL / Math.abs(dz) : Infinity;
+    for (;;) {
+      const cell = this.grid[Math.max(0, Math.min(this.rows - 1, r)) * this.cols + Math.max(0, Math.min(this.cols - 1, c))];
+      let best = maxDist;
+      for (let i = 0; i < cell.length; i++) {
+        const b = cell[i];
+        if (b.stamp !== stamp) {
+          b.stamp = stamp;
+          best = test(b);
+        } else best = test(null);
+      }
+      if (!cell.length) best = test(null);
+      const exit = Math.min(nextX, nextZ);
+      if (exit >= best || exit >= maxDist) return;
+      if (nextX < nextZ) {
+        c += stepC;
+        nextX += overX;
+      } else {
+        r += stepR;
+        nextZ += overZ;
+      }
+    }
+  }
+
   // Direction must be normalised. Returns {t, box, nx, ny, nz} or null.
   raycast(ox, oy, oz, dx, dy, dz, maxDist) {
     let bestT = maxDist;
@@ -74,10 +111,8 @@ export class World {
     const ix = 1 / (dx || 1e-12);
     const iy = 1 / (dy || 1e-12);
     const iz = 1 / (dz || 1e-12);
-    const boxes = this.boxes;
-    for (let i = 0; i < boxes.length; i++) {
-      const b = boxes[i];
-      if (b.ghost) continue;
+    const test = (b) => {
+      if (!b || b.ghost) return bestT;
       let t0 = (b.x0 - ox) * ix;
       let t1 = (b.x1 - ox) * ix;
       if (t0 > t1) [t0, t1] = [t1, t0];
@@ -89,11 +124,14 @@ export class World {
       if (w0 > w1) [w0, w1] = [w1, w0];
       const tNear = Math.max(t0, u0, w0);
       const tFar = Math.min(t1, u1, w1);
-      if (tNear > tFar || tFar < 0 || tNear >= bestT || tNear < 0) continue;
+      if (tNear > tFar || tFar < 0 || tNear >= bestT || tNear < 0) return bestT;
       bestT = tNear;
       hit = b;
       axis = tNear === t0 ? 0 : tNear === u0 ? 1 : 2;
-    }
+      return bestT;
+    };
+    if (this.boxes.length > MANY) this.alongRay(ox, oz, dx, dz, maxDist, test);
+    else for (let i = 0; i < this.boxes.length; i++) test(this.boxes[i]);
     if (this.terrain) {
       const tg = this.terrain.raycast(ox, oy, oz, dx, dy, dz, bestT);
       if (tg !== null && tg < bestT) {
