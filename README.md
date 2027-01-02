@@ -32,11 +32,12 @@ limit for one file. To try it on a `workers.dev` address instead, delete the
 
 ## Or on GitHub Pages
 
-Under Settings → Pages, set **Source** to **GitHub Actions**, then run the
-**Pages** workflow from the Actions tab (it also runs on every push to `main`).
-It publishes the `public` folder to `https://miopadotorg.github.io/renfille/`.
-For your own domain, enter it under Settings → Pages and point a `CNAME` DNS
-record for it at `miopadotorg.github.io`.
+Play at `https://miopadotorg.github.io/renfille/`. It works with either **Source**
+under Settings → Pages. **GitHub Actions** publishes only `public/` (the **Pages**
+workflow). **Deploy from a branch** (`main`, `/ (root)`) publishes the repository,
+and the root `index.html` forwards to `public/`. For your own domain, enter it
+under Settings → Pages and point a `CNAME` DNS record for it at
+`miopadotorg.github.io`.
 
 ## What is in it
 
