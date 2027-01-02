@@ -75,18 +75,17 @@ export function scoreboardHtml(match) {
   const me = match.player;
   const table = (team, title) => {
     const all = match.soldiers.filter((s) => s.team === team).sort((a, b) => b.score - a.score);
-    const leader = match.command.of(team);
-    // Past ten a side, the best ten are listed, with the commander and yourself.
-    const shown = all.length > 10 ? all.filter((s, i) => i < 10 || s === me || s === leader) : all;
+    // Past ten a side, the best ten are listed, with the commanders and yourself.
+    const shown = all.length > 10 ? all.filter((s, i) => i < 10 || s === me || match.command.leads(s)) : all;
     const rest = all.length - shown.length;
     const rows = shown
-      .map((s) => `<tr class="${s === me ? 'me' : ''} ${s.alive ? '' : 'dead'}"><td>${s === leader ? '★ ' : ''}${esc(s.name)}</td><td>${s.score}</td><td>${s.kills}</td><td>${s.deaths}</td><td>${s.assists}</td></tr>`)
+      .map((s) => `<tr class="${s === me ? 'me' : ''} ${s.alive ? '' : 'dead'}"><td>${match.command.leads(s) ? '★ ' : ''}${esc(s.name)}</td><td>${s.score}</td><td>${s.kills}</td><td>${s.deaths}</td><td>${s.assists}</td></tr>`)
       .join('') + (rest ? `<tr class="rest"><td colspan="5">and ${rest} more</td></tr>` : '');
     return `<table class="team${team === (me?.team ?? 0) ? 0 : 1}${match.teamSize > 5 ? ' crowd' : ''}"><caption><span>${title}</span><b>${match.mode.score[team]}</b></caption>
       <thead><tr><th>Operator</th><th>Score</th><th>K</th><th>D</th><th>A</th></tr></thead><tbody>${rows}</tbody></table>`;
   };
   const mine = me?.team ?? 0;
-  return table(mine, 'Your squad') + table(1 - mine, 'Hostiles');
+  return table(mine, 'Your team') + table(1 - mine, 'Hostiles');
 }
 
 export class Hud {
@@ -240,7 +239,7 @@ export class Hud {
       const { from } = this.drag;
       this.drag = null;
       const zone = this.match.territory.call(this.match.player.team, from, at(e));
-      this.fullNote.textContent = zone ? 'Battle zone set. Your squad is moving in.' : 'That ground is already yours. Drag into the red.';
+      this.fullNote.textContent = zone ? 'Battle zone set. Your squads are moving in.' : 'That ground is already yours. Drag into the red.';
     });
     canvas.addEventListener('pointercancel', () => (this.drag = null));
   }
@@ -397,8 +396,14 @@ export class Hud {
       if (!s.alive || !s.air || s.team !== me.team || s === me) continue;
       g.fillStyle = BLUE;
       g.beginPath();
-      g.arc(s.air.to.x, s.air.to.z, 3.5 * px, 0, Math.PI * 2);
+      const chief = match.command.leads(s);
+      g.arc(s.air.to.x, s.air.to.z, (chief ? 6 : 2.5) * px, 0, Math.PI * 2);
       g.fill();
+      if (chief) {
+        g.strokeStyle = '#fff';
+        g.lineWidth = 1.5 * px;
+        g.stroke();
+      }
     }
     const mine = (me.alive && me.air?.to) || me.pick;
     if (mine) {
@@ -577,8 +582,10 @@ export class Hud {
       return `<div class="${ready ? 'ready' : ''}" style="--p:${ready ? 1 : Math.min(me.streak, s.kills) / s.kills}"><kbd>${i + 3}</kbd>${esc(s.name)}<small>${ready ? 'READY' : `${Math.min(me.streak, s.kills)}/${s.kills}`}</small></div>`;
     }).join(''));
     const attacking = match.territory.battles.some((b) => b.by === me.team);
-    const leader = match.command.of(me.team);
-    this.set('order', leader !== me ? `Squad: with ${leader.name}` : order === 'hold' ? 'Squad: hold position' : attacking ? 'Squad: attack the zone' : 'Squad: on me');
+    const leader = match.command.of(me);
+    const mine = match.command.squad(me.team, me.squad).length - 1;
+    const task = order === 'hold' ? 'hold position' : attacking ? 'attack the zone' : 'on me';
+    this.set('order', leader !== me ? `Squad: with ${leader.name}` : mine ? `Your squad of ${mine}: ${task}` : 'No soldiers under you');
     this.set('fps', this.settings.showFps ? `${fps} fps` : '');
 
     const ads = viewer.adsT || 0;
@@ -676,16 +683,17 @@ export class Hud {
         this.inSight.set(s.id, sight);
       }
       g.globalAlpha = sight.clear ? 0.95 : 0.45;
-      g.fillStyle = BLUE;
+      const tone = s.squad === me.squad ? BLUE : '#c3d2de';
+      g.fillStyle = tone;
       g.font = `600 14px ${DISPLAY}`;
-      g.fillText(s.name, p.x, p.y - 8);
+      g.fillText(match.command.leads(s) ? `★ ${s.name}` : s.name, p.x, p.y - 8);
       g.beginPath();
       g.moveTo(p.x - 5, p.y - 4);
       g.lineTo(p.x + 5, p.y - 4);
       g.lineTo(p.x, p.y + 2);
       g.fill();
       if (s.hp < 100) {
-        g.fillStyle = s.hp < 40 ? RED : BLUE;
+        g.fillStyle = s.hp < 40 ? RED : tone;
         g.fillRect(p.x - 16, p.y - 24, (32 * s.hp) / 100, 3);
       }
       g.globalAlpha = 1;

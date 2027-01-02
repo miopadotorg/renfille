@@ -99,7 +99,9 @@ export function chooseSpot(match, s) {
     for (const f of foes) near = Math.min(near, (f.x - n.x) ** 2 + (f.z - n.z) ** 2);
     if (near < 14 * 14) value -= 60;
     else if (near < 28 * 28) value -= 20;
-    for (const m of mates) if ((m.x - n.x) ** 2 + (m.z - n.z) ** 2 < 16) value -= 14;
+    // At the start the squads fan out. Later, only stay off a mate's head.
+    const room = planning ? 15 : 4;
+    for (const m of mates) if ((m.x - n.x) ** 2 + (m.z - n.z) ** 2 < room * room) value -= 14;
     if (value > most) {
       most = value;
       best = n;

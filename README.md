@@ -48,7 +48,7 @@ under Settings → Pages and point a `CNAME` DNS record for it at
 - **Open World:** one big map, 230 by 300 metres, built from a seed, with a
   village, two outposts, farms, woods and rocks, for up to 125 v 125
 - **Drop in:** nobody spawns on the ground. See below
-- **Commanders:** each side follows one leader. You lead yours. See below
+- **Commanders:** each side has three squads. You lead one of them. See below
 - **Zone war:** in every mode, each side starts holding half the field. See below
 - **4 modes:** Team Deathmatch, Domination, Hotzone, Last Squad (one life a round)
 - **3 hand-built maps:** Foundry (dusk steel works), Saltmarket (noon bazaar),
@@ -75,19 +75,24 @@ a round.
 
 ## Commanders
 
-You command your squad; the other side picks one of its bots. Bots follow their
-commander, not their own ideas: they drop round the spot where the commander
-lands and stay with them on the ground.
+Each side is split into three squads, each with its own commander. You command
+one squad; bots command your other two and all three of the enemy's. Soldiers
+follow their own commander, not their own ideas: they drop round the spot where
+that commander lands and stay with them on the ground.
 
 - **T** (or the **Squad** button) switches your squad between following you and
-  holding the spot where you stood
-- Dragging a battle zone on the map sends your squad into it
-- A zone that appears any other way does not move them: take them there yourself
+  holding the place where you stood
+- A battle zone you drag on the map calls all your side's squads into it
+- A zone that appears any other way does not move your squad: take them there
+  yourself
+- The other commanders decide for themselves where their squads go
 - When you die, your squad waits where you fell, or heads for the spot you pick,
-  and those who are down drop with you
-- The enemy commander works the same way, and decides where that side goes.
-  The scoreboard marks both commanders with a star
-- Last Squad has no respawns, so a bot takes over from a fallen commander
+  and those who are down drop with you. Bot commanders' squads do the same
+- In your own squad, names are blue; commanders wear a star
+- Last Squad has no respawns, so one of the squad takes over from a fallen
+  commander
+- A side of fewer than three has a commander for each soldier, so squads get
+  their soldiers from 4 v 4 up
 
 ## Zone war
 
@@ -99,7 +104,7 @@ lands and stay with them on the ground.
   there
 - Hold the majority inside it for about 8 seconds and your team takes all of it.
   It is called off after 60 seconds if neither side manages that
-- The enemy commander drags zones too, and one also appears where the two sides
+- The enemy commanders drag zones too, and one also appears where the two sides
   run into each other
 - The radar shows everyone as a blue or red circle. Turn "Zone map: show everyone
   on the radar" off in Settings to have enemies show only when heard or swept

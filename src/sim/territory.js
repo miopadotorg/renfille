@@ -141,7 +141,7 @@ export class Territory {
     this.battles = this.battles.filter((b) => b.by !== team && b.by !== -1);
     this.callWait[team] = 25 + this.match.rng() * 20;
     // A person's newest order is the one their squad follows.
-    if (this.match.command.of(team)?.isBot === false) this.match.order = 'follow';
+    if (this.match.command.person(team)) this.match.order = 'follow';
     return this.raise(team, zone);
   }
 
@@ -226,11 +226,11 @@ export class Territory {
     else if (battle.left <= 0) this.finish(battle, -1);
   }
 
-  // A commander who is a bot drags zones of its own. A person's squad is only
-  // sent where they say.
+  // A side commanded by bots drags zones of its own. Where a person is among the
+  // commanders, dragging them is left to that person.
   command(dt) {
     for (let team = 0; team < 2; team++) {
-      if (this.match.command.of(team)?.isBot === false) continue;
+      if (this.match.command.person(team)) continue;
       if (this.battles.some((b) => b.by === team)) continue;
       if ((this.callWait[team] -= dt) > 0) continue;
       this.callWait[team] = 10;

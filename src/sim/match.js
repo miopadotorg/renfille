@@ -234,19 +234,21 @@ export class Match {
   boardPlane() {
     this.flight = flightPath(this);
     this.flight.at = this.time + this.freeze;
-    // Commanders choose first. Until a person does, they are bound for their
-    // own side.
-    for (let team = 0; team < 2; team++) {
-      const c = this.command.of(team);
-      jump(this, c, c.isBot ? chooseSpot(this, c) : landingSpot(this, c.pos.x, c.pos.z));
+    // Commanders choose first, the sides taking turns. Until a person does, they
+    // are bound for their own side.
+    for (let i = 0; i < this.command.squads; i++) {
+      for (let team = 0; team < 2; team++) {
+        const c = this.command.leaders(team)[i];
+        jump(this, c, c.isBot ? chooseSpot(this, c) : landingSpot(this, c.pos.x, c.pos.z));
+      }
     }
-    // Everyone else comes down round theirs.
-    for (const s of this.soldiers) if (s !== this.command.of(s.team)) this.jumpAfter(s);
+    // Everyone else comes down round their own commander.
+    for (const s of this.soldiers) if (!this.command.leads(s)) this.jumpAfter(s);
   }
 
   // Where a follower comes down: their own place by the commander.
   squadSpot(s) {
-    const p = slot(this, s, this.command.anchor(s.team));
+    const p = slot(this, s, this.command.anchor(s));
     return landingSpot(this, p.x, p.z);
   }
 
@@ -264,7 +266,7 @@ export class Match {
     if (!waiting && !aboard) return null;
     const spot = landingSpot(this, x, z);
     // The squad goes where its commander does.
-    this.command.rally(me.team);
+    this.command.rally(me);
     if (waiting) {
       me.pick = spot;
       return spot;
@@ -278,7 +280,7 @@ export class Match {
     }
     jump(this, me, spot);
     // Those not yet out of the plane change course with them.
-    for (const s of this.soldiers) if (s !== me && s.team === me.team && s.air?.round && !s.air.out) this.jumpAfter(s);
+    for (const s of this.command.squad(me.team, me.squad)) if (s !== me && s.air?.round && !s.air.out) this.jumpAfter(s);
     return spot;
   }
 
@@ -361,7 +363,7 @@ export class Match {
         // A person is given a while to choose where to come down,
         if (this.opts.drop && !s.isBot && !s.pick && s.respawnT > -WAIT_TIME) continue;
         // and a squad waits to come back with its commander.
-        const c = this.command.of(s.team);
+        const c = this.command.of(s);
         if (s !== c && !c.alive) continue;
         this.respawn(s);
       }
@@ -385,11 +387,11 @@ export class Match {
     let to = null;
     if (this.opts.drop) {
       if (!s.isBot) to = s.pick || this.safeSpawn(s);
-      else to = this.command.of(s.team) === s ? chooseSpot(this, s) : this.squadSpot(s);
+      else to = this.command.leads(s) ? chooseSpot(this, s) : this.squadSpot(s);
       point = { ...to, yaw: s.yaw };
     } else point = this.safeSpawn(s);
     // The squad makes for wherever its commander comes back in.
-    if (this.command.of(s.team) === s) this.command.rally(s.team);
+    if (this.command.leads(s)) this.command.rally(s);
     const streak = s.streak;
     s.spawn(point, this.time);
     if (to) hop(this, s, to);
