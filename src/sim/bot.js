@@ -137,7 +137,7 @@ export class BotBrain {
     const near = match.crowded ? this.nearest(8) : null;
     for (const e of match.soldiers) {
       if (e.team === s.team) continue;
-      if (!e.alive) {
+      if (!e.alive || e.air) {
         this.memory.delete(e.id);
         continue;
       }
@@ -208,7 +208,7 @@ export class BotBrain {
 
     if (match.recon[s.team] > 0) {
       for (const e of match.soldiers) {
-        if (e.team === s.team || !e.alive || e.perk === 'ghost') continue;
+        if (e.team === s.team || !e.alive || e.air || e.perk === 'ghost') continue;
         const m = this.mem(e);
         if (match.time - m.known > 1.5) this.alert(e, e.pos, 0.5, 0.15);
       }
@@ -223,7 +223,7 @@ export class BotBrain {
     const far = [];
     const view = skill.view * skill.view;
     for (const e of this.match.soldiers) {
-      if (e.team === s.team || !e.alive) continue;
+      if (e.team === s.team || !e.alive || e.air) continue;
       const dx = e.pos.x - s.pos.x;
       const dz = e.pos.z - s.pos.z;
       const d = dx * dx + dz * dz;
@@ -247,7 +247,7 @@ export class BotBrain {
     for (let i = match.thinned ? s.id % 4 : 0; i < match.sounds.length; i += match.thinned ? 4 : 1) {
       const sound = match.sounds[i];
       const e = sound.soldier;
-      if (e.team === s.team || !e.alive) continue;
+      if (e.team === s.team || !e.alive || e.air) continue;
       const dx = s.pos.x - e.pos.x;
       const dz = s.pos.z - e.pos.z;
       if (dx * dx + dz * dz >= sound.range * sound.range) continue;

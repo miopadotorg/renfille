@@ -189,7 +189,7 @@ export class Territory {
     };
     const span = Math.ceil(REACH / this.cell);
     for (const s of this.match.soldiers) {
-      if (!s.alive) continue;
+      if (!s.alive || s.air) continue;
       const bit = 1 << s.team;
       const here = this.index(s.pos.x, s.pos.z);
       mark(here, bit);
@@ -210,7 +210,7 @@ export class Territory {
   // Soldiers of each team alive inside a zone.
   count(battle) {
     const n = [0, 0];
-    for (const s of this.match.soldiers) if (s.alive && this.inside(battle, s.pos.x, s.pos.z)) n[s.team]++;
+    for (const s of this.match.soldiers) if (s.alive && !s.air && this.inside(battle, s.pos.x, s.pos.z)) n[s.team]++;
     return n;
   }
 
@@ -264,7 +264,7 @@ export class Territory {
   meet(dt) {
     if (this.battles.length || (this.autoWait -= dt) > 0) return;
     this.autoWait = 1;
-    const alive = this.match.soldiers.filter((s) => s.alive);
+    const alive = this.match.soldiers.filter((s) => s.alive && !s.air);
     const need = clamp(Math.round(this.match.teamSize / 10), 1, 4);
     let best = null;
     let most = need - 1;

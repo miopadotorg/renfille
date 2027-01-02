@@ -195,6 +195,7 @@ export class Viewmodel {
     this.lean = damp(this.lean, clamp(side / 6, -1, 1), 8, dt);
     this.lift = damp(this.lift, s.onGround ? 0 : clamp(s.vel.y, -8, 6), 10, dt);
     if (!s.onGround) this.fall = Math.min(this.fall, s.vel.y);
+    // (The gun is put away while dropping in, see main.js.)
     else {
       if (this.fall < -3.5) this.land = Math.min(1.3, -this.fall / 8);
       this.fall = 0;

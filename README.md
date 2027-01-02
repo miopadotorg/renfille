@@ -47,6 +47,7 @@ under Settings → Pages and point a `CNAME` DNS record for it at
   Deathmatch kill target grows with it (15 at 1 v 1, 40 at 3 v 3, 135 at 10 v 10)
 - **Open World:** one big map, 230 by 300 metres, built from a seed, with a
   village, two outposts, farms, woods and rocks, for up to 125 v 125
+- **Drop in:** nobody spawns on the ground. See below
 - **Zone war:** in every mode, each side starts holding half the field. See below
 - **4 modes:** Team Deathmatch, Domination, Hotzone, Last Squad (one life a round)
 - **3 hand-built maps:** Foundry (dusk steel works), Saltmarket (noon bazaar),
@@ -61,6 +62,15 @@ under Settings → Pages and point a `CNAME` DNS record for it at
   squad and theirs
 - **Killstreaks:** Recon Sweep (3), Mortar Barrage (5), Heavy Plate (7)
 - Killcam, final killcam, squad radio, medals, career stats and ranks
+
+## Dropping in
+
+A round opens with a plane crossing the map. Click (or tap) the map to choose
+where to land; you have 15 seconds, and **M** or **Map** lets you change your mind
+while still aboard. The bots choose their own spots. Everyone freefalls, then
+comes down on a parachute, and nobody in the air can shoot or be hit. After a
+death you choose again and a quicker drop brings you back. Last Squad drops once
+a round.
 
 ## Zone war
 
@@ -122,6 +132,9 @@ standing in the open 20 m away is typically shot at after this long:
   trees
 - Ambient occlusion, bloom, sun shafts, lens flare and motion blur
 
+The game needs the graphics card. If the menu says it is not being used, turn on
+hardware acceleration in the browser's settings and restart the browser.
+
 Graphics can be chosen beside the Deploy button. Auto picks a starting level
 from the graphics card's name (never Ultra) and steps down if the frame rate
 drops. Choose Low if the game still lags.
@@ -130,8 +143,8 @@ drops. Choose Low if the game still lags.
 | --- | --- | --- |
 | Ultra | Everything, including ambient occlusion | 1K to 4K, by monitor |
 | High | No ambient occlusion, lighter reflections and fog | 1K or 2K, by monitor |
-| Medium | No bloom, reflections or volumetric light | 1K, lighter soldiers |
-| Low | No post-processing or shadows | 1K, lighter soldiers |
+| Medium | Plain shading (no shine or surface bumps), no bloom, reflections or volumetric light | 1K, lighter soldiers |
+| Low | Plain shading, fewer pixels, no post-processing or shadows | 1K, lighter soldiers |
 
 Phones and tablets always take the 1K textures. Each map downloads its assets the
 first time you deploy to it, and the browser keeps them. Opening

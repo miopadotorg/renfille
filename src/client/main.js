@@ -1,7 +1,10 @@
 import * as THREE from 'three';
 import { Match, loadLevel } from '../sim/match.js';
 import { startPlanner } from './threads.js';
-import { startLevel, gpuName, retune } from './quality.js';
+import { startLevel, gpuName, isSoftware, retune } from './quality.js';
+import { setPlain, shade } from './lite.js';
+import { DropFx } from './dropfx.js';
+import { WAIT_TIME } from '../sim/drop.js';
 import { MODES } from '../sim/modes.js';
 import { clamp, damp, lerp, wrapAngle, anglesTo, dist3 } from '../core/math.js';
 import { buildLevel } from './scene.js';
@@ -68,12 +71,18 @@ class Game {
     this.roll = 0;
     this.dip = 0;
     this.fallSpeed = 0;
+    // Set once this round's landing spot has been chosen.
+    this.chosen = false;
+    this.levelView = 0;
+    this.dropFx = new DropFx(this.scene);
     // The frame rate of the last match, shown in the menu.
     this.playedFps = 0;
     this.frames = 0;
     this.fpsT = 0;
     this.clock = 0;
-    this.autoLevel = clamp(store.gfxLevel ?? startLevel(gpuName(this.renderer.getContext())), 0, 3);
+    const gpu = gpuName(this.renderer.getContext());
+    this.software = isSoftware(gpu);
+    this.autoLevel = clamp(store.gfxLevel ?? startLevel(gpu), 0, 3);
     this.sight = new Visibility();
     // Four threads that work out what the bots see and which way they walk.
     this.planner = startPlanner();
@@ -98,21 +107,22 @@ class Game {
       loadoutChanged: () => {
         if (this.match?.player) this.match.opts.loadout = this.loadout();
       },
-      graphics: () => ({ running: this.quality(), fps: this.playedFps }),
+      graphics: () => ({ running: this.quality(), fps: this.playedFps, software: this.software }),
     });
 
     this.input.onAction = (a) => this.action(a);
+    this.hud.onPick = (p) => this.pickLanding(p);
     this.touch = null;
     if (isTouchDevice() || params.has('touch')) this.enableTouch();
     window.addEventListener('touchstart', () => this.enableTouch(), { passive: true, once: true });
     window.addEventListener('resize', () => this.resize());
     document.addEventListener('pointerlockchange', () => {
-      if (!document.pointerLockElement && this.state === 'playing' && !this.noLock && !this.hud.mapOpen) this.pause();
+      if (!document.pointerLockElement && this.state === 'playing' && !this.noLock && (!this.hud.mapOpen || this.hud.picking)) this.pause();
     });
     window.addEventListener('keydown', (e) => {
       if (e.code === 'Space' || e.code === 'Enter') this.skipReplay();
       if (e.code === 'Escape') {
-        if (this.state === 'playing' && this.hud.mapOpen && !this.hud.peekT) this.closeMap();
+        if (this.state === 'playing' && this.hud.mapOpen && !this.hud.picking) this.closeMap();
         else if (this.state === 'playing') this.pause();
         else if (this.state === 'paused' && performance.now() - this.pausedAt > 400) this.resume();
       }
@@ -228,6 +238,10 @@ class Game {
         }
       }
       if (this.match && this.effects) this.makeParticles();
+      this.applyShading();
+      // The overlay is drawn at one dot per point on Low.
+      this.hud.sharp = q !== 'low';
+      this.hud.resize();
     }
     this.resize();
   }
@@ -362,6 +376,15 @@ class Game {
     this.load(match);
   }
 
+  // Low and Medium swap every surface for a plain one.
+  applyShading() {
+    const plain = this.quality() === 'low' || this.quality() === 'medium';
+    setPlain(plain);
+    shade(this.scene);
+    // Plain surfaces reflect no sky, so more of its light makes up for that.
+    if (this.level) this.scene.environmentIntensity = this.level.environmentIntensity * (plain ? 1.3 : 1);
+  }
+
   // Builds the shader programs now instead of on the first frame that needs them.
   precompile() {
     this.renderer.setRenderTarget(this.post?.world ?? null);
@@ -422,6 +445,8 @@ class Game {
       this.scene.remove(crowd.mesh);
       crowd.dispose();
     }
+    this.dropFx.setSize(match.soldiers.length);
+    this.dropFx.clear();
     this.crowds = [0, 1].map((team) => new Crowd(team, match.teamSize));
     for (const crowd of this.crowds) this.scene.add(crowd.mesh);
     const q = this.quality();
@@ -442,6 +467,7 @@ class Game {
     this.selfKey = null;
     const samples = soldierSamples();
     this.scene.add(samples);
+    this.applyShading();
     this.precompile();
     this.scene.remove(samples);
     this.acc = 0;
@@ -483,6 +509,8 @@ class Game {
       allyDifficulty: c.ally === 'match' ? null : c.ally,
       loadout: this.loadout(c),
       teamSize: c.teamSize,
+      // Everyone arrives by parachute.
+      drop: overrides.drop ?? true,
       seed: overrides.seed ?? ((Math.random() * 1e9) | 0),
       limit: overrides.limit || 0,
     });
@@ -507,9 +535,7 @@ class Game {
     const n = match.teamSize;
     const goal = mode.id === 'tdm' ? `First to ${match.mode.limit} points: kills and ground.` : mode.desc;
     this.hud.intro(match.map.name, `${mode.name} · ${n} v ${n}`, goal);
-    // A first look at who holds what.
-    this.hud.peek(4);
-    this.countdown = 4;
+    this.chosen = false;
     this.input.requireLock = !this.noLock;
     this.lock();
   }
@@ -544,6 +570,30 @@ class Game {
     this.audio.startMusic();
   }
 
+  // Opens the map to choose a landing spot whenever there is one to choose.
+  updateDrop(match, me) {
+    const playing = this.state === 'playing' && match.opts.drop && !this.replay && !this.pending;
+    const aboard = playing && me.alive && me.air?.round && match.freeze > 0 && !this.chosen;
+    // A moment to see who got you before the map covers it.
+    const down = playing && !me.alive && match.mode.respawn && !me.pick && match.time - me.diedAt > 1.2;
+    const wanted = !!(aboard || down);
+    if (wanted !== !!this.hud.picking) {
+      if (wanted) this.hud.openDrop();
+      else this.hud.closeMap();
+    }
+    if (!wanted) return;
+    const left = Math.ceil(aboard ? match.freeze : me.respawnT > 0 ? me.respawnT : WAIT_TIME + me.respawnT);
+    this.hud.dropNote(aboard ? `Choose where to land · plane arrives in ${left}` : me.respawnT > 0 ? `Choose where to land · ready in ${left}` : `Choose where to land · ${left}`);
+  }
+
+  pickLanding(point) {
+    if (!point || this.state !== 'playing' || !this.match.pickLanding(point.x, point.z)) return;
+    this.chosen = true;
+    this.hud.closeMap();
+    this.audio.play('ui', { volume: 0.9 });
+    if (!document.pointerLockElement) this.lock();
+  }
+
   action(a) {
     if (this.state !== 'playing') return;
     const m = this.match;
@@ -551,8 +601,17 @@ class Game {
     if (a === 'pause') return this.pause();
     if (a === 'click') {
       if (this.replay) this.skipReplay();
-      else if (!me.alive && !m.mode.respawn) this.nextSpectate();
+      // With the mouse held, a click chooses where the drawn pointer is.
+      else if (this.hud.picking) {
+        if (document.pointerLockElement || this.input.usingPad) this.pickLanding(this.hud.cursorSpot());
+      } else if (!me.alive && !m.mode.respawn) this.nextSpectate();
     } else if (a === 'map') {
+      if (this.hud.picking) return;
+      // Still aboard: the map key takes you back to the choice.
+      if (me.alive && me.air?.round && m.freeze > 0) {
+        this.chosen = false;
+        return;
+      }
       // Dragging needs a cursor, so the mouse is let go while the map is up.
       if (!this.hud.toggleMap()) this.lock();
       else if (document.pointerLockElement) document.exitPointerLock();
@@ -775,12 +834,14 @@ class Game {
           if (e.soldier === me) this.hud.xp(e.points, e.label);
           break;
         case 'spawn':
+          if (e.soldier.air) this.dropFx.pass({ ...e.soldier.air, own: e.soldier === me });
           if (e.soldier === me) {
             this.pending = null;
             this.endReplay();
             this.input.yaw = me.yaw;
             this.input.pitch = 0;
             this.input.clear();
+            this.levelView = 0;
             this.deathInfo = null;
             this.hud.death(null);
           }
@@ -915,11 +976,13 @@ class Game {
         }
         case 'roundStart':
           if (!me) break;
+          this.chosen = false;
+          this.lastCount = 0;
+          this.dropFx.clear();
           this.pending = null;
           this.endReplay();
           this.recorder.clear();
           this.lastKill = null;
-          this.countdown = 4;
           this.deathInfo = null;
           this.spectate = null;
           this.hud.death(null);
@@ -946,7 +1009,26 @@ class Game {
           if (!me) break;
           this.audio.play('go');
           this.audio.say(m.mode.round > 1 ? 'Go' : 'Move out');
-          banner('Go', '', '', 0.7);
+          banner(m.opts.drop ? 'Jump!' : 'Go', '', '', 0.7);
+          if (m.opts.drop) this.audio.play('jet', { volume: 0.7 });
+          break;
+        case 'bailOut':
+          if (e.soldier !== me) break;
+          // Look down the way you are going.
+          this.input.yaw = me.yaw;
+          this.input.pitch = -0.8;
+          this.audio.play('jet', { volume: 0.5 });
+          break;
+        case 'chute':
+          if (e.soldier === me) {
+            this.input.pitch = Math.max(this.input.pitch, -0.45);
+            this.audio.play('reload', { volume: 0.9 });
+          }
+          break;
+        case 'touchdown':
+          if (e.soldier !== me) break;
+          this.levelView = 0.7;
+          this.audio.play('land', { volume: 0.9 });
           break;
         case 'matchEnd':
           if (me) this.finish();
@@ -1047,6 +1129,22 @@ class Game {
       cam.lookAt(0, 0.5, 0);
       fov = 55;
       this.viewer = null;
+    } else if (!this.replay && me.alive && me.air && !me.air.out) {
+      // Still aboard: over the field while choosing, then riding behind the plane.
+      this.viewer = me;
+      const a = me.air;
+      if (this.hud.picking) {
+        const t = this.clock * 0.05;
+        const r = Math.max(m.map.halfW, m.map.halfD) * 0.9;
+        cam.position.set(Math.sin(t) * r, a.to.y + Math.max(30, r * 0.7), Math.cos(t) * r);
+        cam.lookAt(0, 0, 0);
+        fov = 55;
+      } else {
+        cam.position.set(me.pos.x - a.dx * 38, me.pos.y + 17, me.pos.z - a.dz * 38);
+        cam.lookAt(me.pos.x + a.dx * 10, me.pos.y - 4, me.pos.z + a.dz * 10);
+        fov = 65;
+      }
+      this.eyeY = 1.6;
     } else if (this.replay) {
       const g = this.replay.ghosts[this.replay.killer];
       this.viewer = g;
@@ -1076,7 +1174,8 @@ class Game {
         const side = viewer.vel.x * Math.cos(viewer.yaw) - viewer.vel.z * Math.sin(viewer.yaw);
         const roll = (viewer.sliding > 0 ? 0.045 : 0) - clamp(side / 6, -1, 1) * 0.014 * (1 - viewer.adsT);
         this.roll = damp(this.roll, roll, 10, dt);
-        if (!viewer.onGround) this.fallSpeed = Math.min(this.fallSpeed, viewer.vel.y);
+        // A parachute takes the speed out of a fall.
+        if (!viewer.onGround) this.fallSpeed = viewer.air ? viewer.vel.y : Math.min(this.fallSpeed, viewer.vel.y);
         else {
           if (this.fallSpeed < -3.5) this.dip = Math.min(1, -this.fallSpeed / 10);
           this.fallSpeed = 0;
@@ -1091,6 +1190,7 @@ class Game {
         if (viewer.adsT > 0) fov = lerp(fov, Math.min(fov, viewer.weapon.def.adsFov), viewer.adsT * viewer.adsT * (3 - 2 * viewer.adsT));
         if (viewer.sprinting) fov += 5;
         if (viewer.sliding > 0) fov += 7;
+        if (viewer.air && !viewer.air.chute) fov += 12;
       } else {
         // Fall and turn to face whoever did it.
         const d = this.deathInfo;
@@ -1125,7 +1225,7 @@ class Game {
   updateSelf(dt, alpha) {
     const me = this.me;
     if (!this.self) return;
-    const shown = !!me && me.alive && !this.replay && this.viewer === me;
+    const shown = !!me && me.alive && !me.air && !this.replay && this.viewer === me;
     this.self.root.visible = shown;
     if (!shown) return;
     const q = this.prevPos[me.id];
@@ -1152,7 +1252,8 @@ class Game {
     const d = Math.max(0.5, this.sight.eye.distanceTo(p));
     // Distant soldiers are looked for on every third frame; that is plenty.
     if (d < 45 || (this.frameCount + s.id) % 3 === 0) {
-      const seen = this.sight.soldier(p, s.height, s.yaw);
+      // Nothing on the ground hides someone up in the air.
+      const seen = s.air ? true : this.sight.soldier(p, s.height, s.yaw);
       // Held for a moment, so nobody flickers at the edge of cover.
       model.seenT = seen ? 0.25 : (model.seenT || 0) - dt;
     } else model.seenT = (model.seenT || 0) - dt;
@@ -1203,6 +1304,7 @@ class Game {
   addCorpse(model, away, list) {
     const corpse = new Corpse(model, this.fallWay(model, away));
     this.scene.add(corpse.group);
+    shade(corpse.group);
     list.push(corpse);
     if (list.length > (this.match.map.big ? 18 : 10)) this.removeCorpse(list.shift());
     return corpse;
@@ -1236,7 +1338,7 @@ class Game {
       for (const g of this.replay.ghosts) {
         const model = this.models[g.id];
         const wasAlive = model.root.visible;
-        model.root.visible = g.alive && g.id !== this.replay.killer;
+        model.root.visible = g.alive && g.id !== this.replay.killer && (!g.air || g.air.out);
         if (g.alive) {
           model.update(g, g.pos, rate);
           if (model.root.visible) this.cull(model, g, rate, perMetre);
@@ -1250,7 +1352,8 @@ class Game {
     for (let i = 0; i < (this.replay ? 0 : m.soldiers.length); i++) {
       const s = m.soldiers[i];
       const model = this.models[i];
-      model.root.visible = s.alive && s !== this.viewer;
+      // Those still inside the plane are not seen.
+      model.root.visible = s.alive && s !== this.viewer && (!s.air || s.air.out);
       if (!s.alive) continue;
       const q = this.prevPos[i];
       const at = { x: lerp(q.x, s.pos.x, alpha), y: lerp(q.y, s.pos.y, alpha), z: lerp(q.z, s.pos.z, alpha) };
@@ -1261,6 +1364,8 @@ class Game {
       } else model.update(s, at, dt);
       if (model.root.visible) this.cull(model, s, dt, perMetre);
     }
+    const who = this.replay ? this.replay.ghosts : m.soldiers;
+    this.dropFx.update(m.time, m.opts.drop && !this.replay ? m.flight : null, who, this.models);
     this.corpses = this.corpses.filter((c) => {
       const keep = c.update(dt);
       if (!keep) this.removeCorpse(c);
@@ -1338,8 +1443,15 @@ class Game {
     this.particles.update(fdt, this.camera.position);
 
     const look = this.input.takeLook();
+    if (me) this.updateDrop(match, me);
+    if (this.hud.picking) this.hud.moveCursor(look.lookDx, look.lookDy);
+    // The eyes come level after landing, unless the player is already looking about.
+    if (this.levelView > 0) {
+      this.levelView = look.lookDy ? 0 : this.levelView - fdt;
+      if (this.levelView > 0) this.input.pitch = damp(this.input.pitch, 0, 7, fdt);
+    }
     const ghost = this.replay ? this.replay.ghosts[this.replay.killer] : null;
-    this.showGun = ghost ? ghost.alive && !!ghost.weapon.def : !!me && me.alive && this.state !== 'ended';
+    this.showGun = ghost ? ghost.alive && !ghost.air && !!ghost.weapon.def : !!me && me.alive && !me.air && this.state !== 'ended';
     if (this.showGun) this.viewmodel.update(ghost || me, ghost ? fdt * this.replay.speed : fdt, ghost ? {} : look);
     document.getElementById('clickme').hidden = !(this.state === 'playing' && !this.noLock && !document.pointerLockElement && !this.input.usingPad && !this.hud.mapOpen);
 
@@ -1357,9 +1469,8 @@ class Game {
 
     if (!me) return;
     this.audio.setListener(this.camera.position, this.camera.rotation.y, this.camera.rotation.x);
-    if (this.countdown > 0 && this.state === 'playing') {
+    if (this.state === 'playing') {
       const before = Math.ceil(match.freeze);
-      this.countdown -= dt;
       if (match.freeze > 0 && match.freeze < 3 && before !== this.lastCount) {
         this.lastCount = before;
         this.hud.banner(String(before), 'Get ready', '', 0.9);
@@ -1369,7 +1480,7 @@ class Game {
     if (!me.alive && this.deathInfo && !this.replay) {
       this.hud.deathTimer(
         match.mode.respawn
-          ? `Respawning in ${Math.max(0, me.respawnT).toFixed(1)}`
+          ? match.opts.drop && !me.pick && me.respawnT <= 0 ? 'Choose where to drop' : `${match.opts.drop ? 'Dropping' : 'Respawning'} in ${Math.max(0, me.respawnT).toFixed(1)}`
           : this.spectate ? `Spectating ${this.spectate.name} · click to switch` : 'Out until next round',
       );
     }

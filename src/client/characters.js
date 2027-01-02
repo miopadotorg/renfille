@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { buildGun } from './guns.js';
+import { shade } from './lite.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { mergeByMaterial } from './merge.js';
 import { fabricNormal, wearMap } from './textures.js';
@@ -550,6 +551,7 @@ export class SoldierModel {
       });
     }
     this.lod = level;
+    shade(this.root);
   }
 
   dispose() {
@@ -570,6 +572,7 @@ export class SoldierModel {
     }
     this.gun = this.guns.get(key);
     this.gunMount.add(this.gun);
+    shade(this.gun);
   }
 
   muzzleWorld(out) {
@@ -629,6 +632,26 @@ export class SoldierModel {
       // Sliding puts one leg out in front.
       leg.hip.rotation.x = lerp(leg.hip.rotation.x, dir > 0 ? 1.55 : 1.15, this.slide);
       leg.knee.rotation.x = lerp(leg.knee.rotation.x, dir > 0 ? -0.15 : -1.5, this.slide);
+    }
+    this.dropping(s.air);
+  }
+
+  // Spread flat in freefall, hanging upright under a parachute.
+  dropping(air) {
+    const flat = air && !air.chute ? 1.15 : 0;
+    this.body.rotation.x = -flat;
+    // Tipped about the waist rather than the feet.
+    this.body.position.set(0, 0.93 * (1 - Math.cos(flat)), 0.93 * Math.sin(flat));
+    if (!air) return;
+    const kick = Math.sin(this.time * 7 + this.seed) * 0.08;
+    if (flat) {
+      this.armL.rotation.set(0.9, 0, -0.9);
+      this.foreL.rotation.set(0.5, 0, 0);
+      this.arms.rotation.set(0.7, 0, 0);
+    } else this.arms.rotation.x = 1.2;
+    for (const [leg, side] of [[this.legL, -1], [this.legR, 1]]) {
+      leg.hip.rotation.set((flat ? 0.15 : 0.25) + kick * side, 0, side * (flat ? 0.3 : 0.08));
+      leg.knee.rotation.x = flat ? -0.7 : -0.45;
     }
   }
 }

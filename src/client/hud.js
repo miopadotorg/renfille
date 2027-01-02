@@ -26,7 +26,7 @@ function zonePath(g, b) {
 function soldierZones(g, soldiers, team, near = null, reach = 0) {
   g.lineWidth = 0.25;
   for (const s of soldiers) {
-    if (!s.alive || (near && Math.max(Math.abs(s.pos.x - near.x), Math.abs(s.pos.z - near.z)) > reach)) continue;
+    if (!s.alive || s.air || (near && Math.max(Math.abs(s.pos.x - near.x), Math.abs(s.pos.z - near.z)) > reach)) continue;
     g.fillStyle = g.strokeStyle = s.team === team ? BLUE : RED;
     g.beginPath();
     g.arc(s.pos.x, s.pos.z, ZONE_DIAMETER / 2, 0, Math.PI * 2);
@@ -101,7 +101,8 @@ export class Hud {
     this.fullNote = this.full.querySelector('b');
     // Who holds what, one pixel to a cell.
     this.land = document.createElement('canvas');
-    this.peekT = 0;
+    // True while the map is open to choose a landing spot.
+    this.picking = false;
     this.drag = null;
     this.onMapClose = () => {};
     this.full.querySelector('button').addEventListener('click', () => this.onMapClose());
@@ -113,7 +114,7 @@ export class Hud {
   }
 
   resize() {
-    const dpr = Math.min(1.5, window.devicePixelRatio || 1);
+    const dpr = Math.min(this.sharp === false ? 1 : 1.5, window.devicePixelRatio || 1);
     this.w = window.innerWidth;
     this.h = window.innerHeight;
     this.canvas.width = this.w * dpr;
@@ -209,6 +210,9 @@ export class Hud {
 
   // Dragging on the full map marks out a battle zone.
   bindDrag(canvas) {
+    // Where the mouse points while it is held by the game.
+    this.cursor = null;
+    this.onPick = () => {};
     const at = (e) => {
       const box = canvas.getBoundingClientRect();
       return {
@@ -220,8 +224,6 @@ export class Hud {
       if (e.button > 0 || !this.match?.player) return;
       e.preventDefault();
       canvas.setPointerCapture(e.pointerId);
-      // Touching it during the opening look keeps it open.
-      this.peekT = 0;
       const p = at(e);
       this.drag = { from: p, to: p };
     });
@@ -229,6 +231,10 @@ export class Hud {
       if (this.drag) this.drag.to = at(e);
     });
     canvas.addEventListener('pointerup', (e) => {
+      if (this.picking) {
+        this.drag = null;
+        return this.onPick(at(e));
+      }
       if (!this.drag) return;
       const { from } = this.drag;
       this.drag = null;
@@ -244,8 +250,7 @@ export class Hud {
 
   // Opened or closed by the player. Returns whether it is now open for use.
   toggleMap() {
-    const open = this.full.hidden || this.peekT > 0;
-    this.peekT = 0;
+    const open = this.full.hidden;
     this.full.hidden = !open;
     if (open) this.hintMap();
     else this.drag = null;
@@ -256,16 +261,41 @@ export class Hud {
     this.fullNote.textContent = 'Drag from your blue side into the red to start a battle there.';
   }
 
-  // A short look at the field as a match begins.
-  peek(seconds) {
-    this.hintMap();
-    this.peekT = seconds;
+  // The map, opened to choose where to come down.
+  openDrop() {
+    this.picking = true;
+    this.cursor = null;
+    this.drag = null;
+    this.full.classList.add('drop');
+    this.full.querySelector('em').textContent = document.body.classList.contains('touch') ? 'Tap where you want to land' : 'Click where you want to land';
     this.full.hidden = false;
   }
 
+  dropNote(text) {
+    if (this.fullNote.textContent !== text) this.fullNote.textContent = text;
+  }
+
+  // Moves the pointer drawn on the map when the real one is captured.
+  moveCursor(dx, dy) {
+    if (!dx && !dy) return;
+    const box = this.fg.canvas.getBoundingClientRect();
+    const c = (this.cursor ||= { x: box.width / 2, y: box.height / 2 });
+    c.x = clamp(c.x + dx, 0, box.width);
+    c.y = clamp(c.y + dy, 0, box.height);
+  }
+
+  // The place on the field under the drawn pointer.
+  cursorSpot() {
+    const box = this.fg.canvas.getBoundingClientRect();
+    if (!box.width) return null;
+    const c = this.cursor || { x: box.width / 2, y: box.height / 2 };
+    return { x: (c.x / box.width - 0.5) * this.map.halfW * 2, z: (c.y / box.height - 0.5) * this.map.halfD * 2 };
+  }
+
   closeMap() {
-    this.peekT = 0;
+    this.picking = false;
     this.drag = null;
+    this.full.classList.remove('drop');
     this.full.hidden = true;
   }
 
@@ -298,12 +328,13 @@ export class Hud {
     }
   }
 
-  drawFullMap(dt, match, me) {
-    if (this.peekT > 0 && (this.peekT -= dt) <= 0) this.closeMap();
+  drawFullMap(match, me) {
     if (this.full.hidden) return;
     const { halfW, halfD } = this.map;
     const canvas = this.fg.canvas;
-    const scale = Math.min((window.innerWidth * 0.92) / (halfW * 2), (window.innerHeight * 0.6) / (halfD * 2));
+    // Bigger when it is there to be clicked on.
+    const tall = this.picking ? Math.min(window.innerHeight * 0.68, window.innerHeight - 170) : window.innerHeight * 0.6;
+    const scale = Math.min((window.innerWidth * 0.92) / (halfW * 2), tall / (halfD * 2));
     const ratio = Math.min(2, window.devicePixelRatio || 1);
     const w = Math.round(halfW * 2 * scale * ratio);
     const h = Math.round(halfD * 2 * scale * ratio);
@@ -319,7 +350,7 @@ export class Hud {
     g.setTransform(scale * ratio, 0, 0, scale * ratio, w / 2, h / 2);
     g.drawImage(this.mapImage, -halfW, -halfD, halfW * 2, halfD * 2);
     this.drawGround(g, me.team, 2 / scale);
-    if (this.drag) {
+    if (this.drag && !this.picking) {
       g.strokeStyle = YELLOW;
       g.lineWidth = 2 / scale;
       g.setLineDash([6 / scale, 4 / scale]);
@@ -342,8 +373,54 @@ export class Hud {
     }
     soldierZones(g, match.soldiers, me.team);
     const size = Math.max(1, 3 * px);
-    for (const s of match.soldiers) if (s.alive && s !== me) arrow(g, s, '#fff', size * 0.75);
-    if (me.alive) arrow(g, me, '#ffd23f', size * 1.5);
+    for (const s of match.soldiers) if (s.alive && !s.air && s !== me) arrow(g, s, '#fff', size * 0.75);
+    if (me.alive && !me.air) arrow(g, me, '#ffd23f', size * 1.5);
+    this.drawDrop(g, match, me, px);
+  }
+
+  // The plane's run, where your squad is heading and where you are.
+  drawDrop(g, match, me, px) {
+    if (!match.opts.drop) return;
+    const path = match.flight;
+    if (this.picking && me.alive && me.air?.round) {
+      g.strokeStyle = 'rgba(255,255,255,0.7)';
+      g.lineWidth = 2 * px;
+      g.setLineDash([8 * px, 8 * px]);
+      g.beginPath();
+      g.moveTo(path.x, path.z);
+      g.lineTo(path.x + path.dx * path.length, path.z + path.dz * path.length);
+      g.stroke();
+      g.setLineDash([]);
+    }
+    for (const s of match.soldiers) {
+      if (!s.alive || !s.air || s.team !== me.team || s === me) continue;
+      g.fillStyle = BLUE;
+      g.beginPath();
+      g.arc(s.air.to.x, s.air.to.z, 3.5 * px, 0, Math.PI * 2);
+      g.fill();
+    }
+    const mine = (me.alive && me.air?.to) || me.pick;
+    if (mine) {
+      g.strokeStyle = g.fillStyle = YELLOW;
+      g.lineWidth = 2.5 * px;
+      g.beginPath();
+      g.arc(mine.x, mine.z, 9 * px, 0, Math.PI * 2);
+      g.stroke();
+      g.beginPath();
+      g.arc(mine.x, mine.z, 3 * px, 0, Math.PI * 2);
+      g.fill();
+    }
+    if (this.picking && this.cursor && document.pointerLockElement) {
+      const at = this.cursorSpot();
+      g.strokeStyle = '#fff';
+      g.lineWidth = 2 * px;
+      g.beginPath();
+      g.moveTo(at.x - 12 * px, at.z);
+      g.lineTo(at.x + 12 * px, at.z);
+      g.moveTo(at.x, at.z - 12 * px);
+      g.lineTo(at.x, at.z + 12 * px);
+      g.stroke();
+    }
   }
 
   show(on) {
@@ -491,6 +568,7 @@ export class Hud {
       const canTake = !!drop && !viewer.weapons.some((w) => w.def.id === drop.weapon);
       document.body.classList.toggle('can-take', canTake);
       if (canTake) hint = `${document.body.classList.contains('touch') ? 'Take' : 'E · Pick up'} ${weaponName(drop.weapon)}`;
+      if (viewer.air) hint = !viewer.air.out ? 'Aboard · M or Map changes your landing spot' : viewer.air.chute ? 'Coming down' : 'Freefall';
       this.set('hint', viewer.alive ? hint : '');
     }
     this.set('streaks', STREAKS.map((s, i) => {
@@ -583,7 +661,7 @@ export class Hud {
     g.textAlign = 'center';
     g.textBaseline = 'alphabetic';
     for (const s of match.soldiers) {
-      if (s === viewer || s.team !== team || !s.alive) continue;
+      if (s === viewer || s.team !== team || !s.alive || (s.air && !s.air.out)) continue;
       // In a big squad only those close by are named.
       if (match.teamSize > 10 && dist3(viewer.pos, s.pos) > 30) continue;
       const p = this.project(camera, s.pos.x, s.pos.y + s.height + 0.35, s.pos.z);
@@ -717,14 +795,14 @@ export class Hud {
       this.radarT = 1 / 24;
       this.radarAge = 0;
     }
-    this.drawFullMap(dt, match, viewer);
+    this.drawFullMap(match, this.picking ? me : viewer);
   }
 
   enemyUnderCrosshair(match, me) {
     const o = me.eye();
     const d = me.aimDir();
     for (const s of match.soldiers) {
-      if (!s.alive || s.team === me.team) continue;
+      if (!s.alive || s.air || s.team === me.team) continue;
       const c = s.chest();
       const t = (c.x - o.x) * d.x + (c.y - o.y) * d.y + (c.z - o.z) * d.z;
       if (t < 0) continue;
@@ -772,7 +850,7 @@ export class Hud {
     const reach = (c / zoom) * 1.1 + ZONE_DIAMETER;
     if (zones) soldierZones(g, match.soldiers, me.team, me.pos, reach);
     for (const s of match.soldiers) {
-      if (!s.alive || s === me) continue;
+      if (!s.alive || s.air || s === me) continue;
       if (Math.abs(s.pos.x - me.pos.x) > reach || Math.abs(s.pos.z - me.pos.z) > reach) continue;
       if (zones) arrow(g, s, '#fff');
       else if (s.team === me.team) arrow(g, s, BLUE);

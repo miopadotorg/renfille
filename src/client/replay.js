@@ -11,6 +11,7 @@ function snapshot(s) {
     alive: s.alive, adsT: s.adsT, reloading: s.reloading, meleeT: s.meleeT, swapping: s.swapping,
     throwing: s.throwing, cooldown: s.cooldown, punchPitch: s.punchPitch, punchYaw: s.punchYaw,
     armor: s.armor, hp: s.hp, def: s.weapon?.def, mag: s.weapon?.mag,
+    air: s.air ? { out: s.air.out, chute: s.air.chute } : null,
   };
 }
 
@@ -96,7 +97,7 @@ export class Replay {
       g.yaw = p.yaw + wrapAngle(q.yaw - p.yaw) * t;
       g.pitch = lerp(p.pitch, q.pitch, t);
       for (const key of ['height', 'adsT', 'punchPitch', 'punchYaw']) g[key] = lerp(p[key], q[key], t);
-      for (const key of ['crouching', 'sprinting', 'sliding', 'onGround', 'alive', 'reloading', 'meleeT', 'swapping', 'throwing', 'cooldown', 'armor', 'hp']) g[key] = p[key];
+      for (const key of ['crouching', 'sprinting', 'sliding', 'onGround', 'alive', 'reloading', 'meleeT', 'swapping', 'throwing', 'cooldown', 'armor', 'hp', 'air']) g[key] = p[key];
       g.weapon.def = p.def;
       g.weapon.mag = p.mag;
     });

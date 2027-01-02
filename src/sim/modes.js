@@ -14,7 +14,7 @@ export const MODES = [
 const GROUND_RATE = 0.008;
 const GROUND_EVERY = 10;
 
-const inside = (s, z) => s.alive && dist2D(s.pos, z) <= z.r && s.pos.y - z.y > -0.6 && s.pos.y - z.y < 1.6;
+const inside = (s, z) => s.alive && !s.air && dist2D(s.pos, z) <= z.r && s.pos.y - z.y > -0.6 && s.pos.y - z.y < 1.6;
 
 function presence(match, zone) {
   const n = [0, 0];

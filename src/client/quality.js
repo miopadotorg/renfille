@@ -1,10 +1,16 @@
 // Choosing how much to draw: where "Auto" starts on this machine, and how it
 // answers slow frames.
 
+// True when the browser draws with the processor alone, which no setting here can
+// make fast: hardware acceleration is off, or the driver is not trusted.
+export const isSoftware = (gpu = '') => /swiftshader|llvmpipe|software|basic render/i.test(gpu);
+
 // A first guess from the graphics card's name. Ultra is never guessed.
 export function startLevel(gpu = '') {
   // 0 low, 1 medium, 2 high
-  if (/swiftshader|llvmpipe|software|basic render/i.test(gpu)) return 0;
+  if (isSoftware(gpu)) return 0;
+  // Intel's built-in chips of old laptops.
+  if (/intel.*\b(u?hd) graphics/i.test(gpu)) return 0;
   if (/nvidia|geforce|quadro|rtx|gtx|radeon (rx|pro)|\brx ?\d{3,4}|\barc\b|apple m\d (pro|max|ultra)/i.test(gpu)) return 2;
   // Phones, laptop chips and anything unknown.
   return 1;

@@ -64,6 +64,9 @@ export class Soldier {
     this.streak = 0;
     this.blind = 0;
     this.protect = 0;
+    // Set while dropping in (see drop.js), and the spot asked for next.
+    this.air = null;
+    this.pick = null;
     this.stepDist = 0;
     this.mantle = null;
     this.damagers = new Map();

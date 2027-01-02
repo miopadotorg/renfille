@@ -228,7 +228,7 @@ export function groundMaterial(flatName, rockName = 'rock', snowCapped = false) 
     rockTint: { value: rock.mat.color.clone() },
     capped: { value: snowCapped ? 1 : 0 },
   };
-  mat.onBeforeCompile = (shader) => {
+  const patch = (shader, full) => {
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vGroundPos; varying vec3 vGroundNormal;')
@@ -259,7 +259,9 @@ export function groundMaterial(flatName, rockName = 'rock', snowCapped = false) 
         crag *= 0.82 + groundNoise(vec2(vGroundPos.x + vGroundPos.z, vGroundPos.y * 3.0) * 0.4) * 0.36;
         // Far slopes are darker, with scrub and shadowed gullies.
         crag *= 1.0 - 0.34 * smoothstep(40.0, 90.0, length(vGroundPos.xz));
-        diffuseColor.rgb *= mix(level, crag, steep) * (0.88 + groundNoise(vGroundPos.xz * 0.09) * 0.24);`)
+        diffuseColor.rgb *= mix(level, crag, steep) * (0.88 + groundNoise(vGroundPos.xz * 0.09) * 0.24);`);
+    if (!full) return;
+    shader.fragmentShader = shader.fragmentShader
       .replace('#include <roughnessmap_fragment>', `
         float roughnessFactor = roughness * mix(texture2D(roughnessMap, uvTop).g,
           texture2D(rockOrm, uvX).g * gW.x + texture2D(rockOrm, uvY).g * gW.y + texture2D(rockOrm, uvZ).g * gW.z, steep);`)
@@ -273,6 +275,14 @@ export function groundMaterial(flatName, rockName = 'rock', snowCapped = false) 
         vec3 worldNormal = normalize(gN + mix(bumpFlat, bumpRock * 1.4, steep));
         normal = normalize((viewMatrix * vec4(worldNormal, 0.0)).xyz);`);
   };
+  mat.onBeforeCompile = (shader) => patch(shader, true);
   mat.customProgramCacheKey = () => 'ground';
+  // For Low graphics: the same blend of colours without the bumps.
+  mat.liteTwin = () => {
+    const plain = new THREE.MeshLambertMaterial({ map: flat.mat.map });
+    plain.onBeforeCompile = (shader) => patch(shader, false);
+    plain.customProgramCacheKey = () => 'ground-plain';
+    return plain;
+  };
   return mat;
 }

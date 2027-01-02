@@ -247,10 +247,13 @@ export class Menu {
   // Graphics sit beside Deploy, where someone whose game lags will find them.
   graphicsHtml() {
     const chosen = store.settings.quality;
-    const { running, fps } = this.actions.graphics();
+    const { running, fps, software } = this.actions.graphics();
     const name = running[0].toUpperCase() + running.slice(1);
     const options = GRAPHICS.map(([id, label]) => `<option value="${id}" ${chosen === id ? 'selected' : ''}>${id === 'auto' && chosen === 'auto' ? `Auto · ${name}` : label}</option>`).join('');
-    return `<label class="gfx" title="Lagging? Pick Low."><span>Graphics${fps ? ` · ${fps} fps` : ''}</span><select data-setting="quality">${options}</select></label>`;
+    // No setting here can make up for a browser that leaves the graphics card idle.
+    const tip = software ? 'Your browser is drawing without the graphics card. Turn on hardware acceleration in its settings, then restart it.' : 'Lagging? Pick Low.';
+    const label = software ? '⚠ Graphics card not used' : `Graphics${fps ? ` · ${fps} fps` : ''}`;
+    return `<label class="gfx${software ? ' warn' : ''}" title="${tip}"><span>${label}</span><select data-setting="quality">${options}</select></label>`;
   }
 
   loadoutHtml() {

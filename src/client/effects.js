@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { softSprite, flashSprite, holeSprite } from './textures.js';
 import { grenadeModel, buildGun } from './guns.js';
+import { shade } from './lite.js';
 import { GpuFx } from './gpufx.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
@@ -348,6 +349,7 @@ export class Effects {
       let gun = this.drops.get(key);
       if (!gun) {
         gun = droppedGun(d.weapon, d.attach);
+        shade(gun);
         gun.rotation.set(0, (d.id % 7) * 0.9, Math.PI / 2);
         this.root.add(gun);
         this.drops.set(key, gun);

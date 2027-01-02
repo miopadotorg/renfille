@@ -1,11 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { startLevel, retune, MIN_SCALE } from '../src/client/quality.js';
+import { startLevel, isSoftware, retune, MIN_SCALE } from '../src/client/quality.js';
 
 test('Auto never starts on Ultra, and starts low without a graphics card', () => {
   assert.equal(startLevel('ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device))'), 0);
   assert.equal(startLevel('ANGLE (NVIDIA, NVIDIA GeForce RTX 4090 Direct3D11)'), 2);
-  assert.equal(startLevel('ANGLE (Intel, Intel(R) UHD Graphics 620 Direct3D11)'), 1);
+  assert.equal(startLevel('ANGLE (Intel, Intel(R) UHD Graphics 620 Direct3D11)'), 0);
+  assert.equal(startLevel('ANGLE (Intel, Intel(R) Iris(R) Xe Graphics Direct3D11)'), 1);
+  assert.ok(isSoftware('Microsoft Basic Render Driver') && !isSoftware('NVIDIA GeForce GTX 1650'));
   assert.equal(startLevel('ANGLE (AMD, AMD Radeon(TM) Graphics Direct3D11)'), 1);
   assert.equal(startLevel('Adreno (TM) 740'), 1);
   assert.equal(startLevel(''), 1);

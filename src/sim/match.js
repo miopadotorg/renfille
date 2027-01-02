@@ -10,6 +10,7 @@ import { Soldier, emptyCmd } from './soldier.js';
 import { BotBrain } from './bot.js';
 import { createMode } from './modes.js';
 import { Territory } from './territory.js';
+import { PLAN_TIME, READY_TIME, WAIT_TIME, flightPath, landingSpot, chooseSpot, jump, hop, fall } from './drop.js';
 import { damageAt, fitWeapon, GRENADE, TACTICALS, MELEE, PRIMARIES, ATTACHMENTS, PERKS } from './weapons.js';
 
 export const STREAKS = [
@@ -129,6 +130,8 @@ export class Match {
       loadout: { primary: 'harrier', tactical: 'flash' }, human: true, seed: 1, limit: 0,
       // Soldiers a side, 1 to 10, or 'random'.
       teamSize: 3,
+      // Whether soldiers arrive by parachute rather than appear on the ground.
+      drop: false,
       ...opts,
     };
     const level = loadLevel(this.opts.mapId, this.opts.mapSeed);
@@ -202,7 +205,7 @@ export class Match {
   }
 
   startRound() {
-    this.freeze = 3;
+    this.freeze = !this.opts.drop ? 3 : this.player ? PLAN_TIME : 1;
     this.projectiles.length = 0;
     this.smokes.length = 0;
     this.barrages.length = 0;
@@ -219,7 +222,46 @@ export class Match {
       s.prev = emptyCmd();
     }
     for (const b of this.bots) b.reset();
+    if (this.opts.drop) this.boardPlane();
     this.events.push({ type: 'roundStart', round: this.mode.round || 1 });
+  }
+
+  boardPlane() {
+    this.flight = flightPath(this);
+    this.flight.at = this.time + this.freeze;
+    // Sides take turns choosing, so neither always gets the better spots.
+    for (let i = 0; i < this.teamSize; i++) {
+      for (const s of [this.soldiers[i], this.soldiers[this.teamSize + i]]) {
+        if (s.isBot) jump(this, s, chooseSpot(this, s));
+      }
+    }
+    // Until a person chooses, they are bound for their own side.
+    const me = this.player;
+    if (me) jump(this, me, landingSpot(this, me.pos.x, me.pos.z));
+  }
+
+  // The player's choice of where to come down. Returns the spot taken, or null
+  // if it is too late to choose.
+  pickLanding(x, z) {
+    const me = this.player;
+    if (!this.opts.drop || !me || this.over) return null;
+    const waiting = !me.alive && this.mode.respawn;
+    const aboard = me.alive && me.air?.round && this.time < me.air.at;
+    if (!waiting && !aboard) return null;
+    const spot = landingSpot(this, x, z);
+    if (waiting) {
+      me.pick = spot;
+      return spot;
+    }
+    // No need to keep everyone waiting once the choice is made.
+    const cut = this.freeze - READY_TIME;
+    if (cut > 0) {
+      this.freeze -= cut;
+      this.flight.at -= cut;
+      for (const s of this.soldiers) if (s.air) s.air.at -= cut;
+    }
+    jump(this, me, spot);
+    return spot;
   }
 
   chooseBotLoadout(s) {
@@ -262,6 +304,11 @@ export class Match {
 
     for (const s of this.soldiers) {
       if (!s.alive) continue;
+      // Those still on the way down neither think nor fight.
+      if (s.air) {
+        fall(this, s, dt, s.isBot ? null : playerCmd);
+        continue;
+      }
       let cmd;
       if (s.isBot) cmd = this.thinned ? s.brain.pace(dt) : s.brain.think(dt);
       else cmd = playerCmd || emptyCmd();
@@ -292,7 +339,10 @@ export class Match {
       for (const s of this.soldiers) {
         if (s.alive) continue;
         s.respawnT -= dt;
-        if (s.respawnT <= 0) this.respawn(s);
+        if (s.respawnT > 0) continue;
+        // A person is given a while to choose where to come down.
+        if (this.opts.drop && !s.isBot && !s.pick && s.respawnT > -WAIT_TIME) continue;
+        this.respawn(s);
       }
     }
 
@@ -310,6 +360,23 @@ export class Match {
   respawn(s) {
     if (s.isBot) this.chooseBotLoadout(s);
     else s.loadout = { ...this.opts.loadout };
+    let point;
+    let to = null;
+    if (this.opts.drop) {
+      to = s.pick || (s.isBot ? chooseSpot(this, s) : this.safeSpawn(s));
+      point = { ...to, yaw: s.yaw };
+    } else point = this.safeSpawn(s);
+    const streak = s.streak;
+    s.spawn(point, this.time);
+    if (to) hop(this, s, to);
+    s.streak = streak;
+    s.prev = emptyCmd();
+    s.brain?.reset();
+    this.events.push({ type: 'spawn', soldier: s });
+  }
+
+  // The spawn point furthest from trouble.
+  safeSpawn(s) {
     const enemies = this.soldiers.filter((o) => o.team !== s.team && o.alive);
     const rate = (p) => {
       const cap = this.map.spawnCap || 30;
@@ -332,12 +399,7 @@ export class Match {
       const other = best(this.map.spawns[1 - s.team]);
       if (other.v > choice.v + 10) choice = other;
     }
-    const streak = s.streak;
-    s.spawn(choice.p, this.time);
-    s.streak = streak;
-    s.prev = emptyCmd();
-    s.brain?.reset();
-    this.events.push({ type: 'spawn', soldier: s });
+    return choice.p;
   }
 
   // Clear line of sight, including smoke clouds.
@@ -377,7 +439,7 @@ export class Match {
       let victim = null;
       let zone = null;
       for (const s of this.soldiers) {
-        if (!s.alive || s.team === shooter.team) continue;
+        if (!s.alive || s.air || s.team === shooter.team) continue;
         const h = hitSoldier(s, origin, dir);
         if (h && h.t < best) {
           best = h.t;
@@ -411,7 +473,7 @@ export class Match {
   nearMiss(shooter, o, d, len) {
     for (const bot of this.bots) {
       const s = bot.soldier;
-      if (!s.alive || s.team === shooter.team) continue;
+      if (!s.alive || s.air || s.team === shooter.team) continue;
       const c = s.chest();
       const k = (c.x - o.x) * d.x + (c.y - o.y) * d.y + (c.z - o.z) * d.z;
       if (k < 0 || k > len) continue;
@@ -421,7 +483,7 @@ export class Match {
 
   melee(attacker) {
     for (const s of this.soldiers) {
-      if (!s.alive || s.team === attacker.team) continue;
+      if (!s.alive || s.air || s.team === attacker.team) continue;
       const d = dist3(attacker.pos, s.pos);
       if (d > MELEE.range) continue;
       const bearing = Math.atan2(-(s.pos.x - attacker.pos.x), -(s.pos.z - attacker.pos.z));
@@ -433,7 +495,7 @@ export class Match {
   }
 
   damage(victim, amount, attacker, info = {}) {
-    if (!victim.alive || victim.protect > 0 || this.over || this.freeze > 0) return;
+    if (!victim.alive || victim.air || victim.protect > 0 || this.over || this.freeze > 0) return;
     if (this.mode.between > 0) return;
     let rest = amount;
     if (victim.armor > 0) {
@@ -573,7 +635,7 @@ export class Match {
   }
 
   useStreak(s, id) {
-    if (!s.alive || !s.rewards?.has(id) || this.freeze > 0) return false;
+    if (!s.alive || s.air || !s.rewards?.has(id) || this.freeze > 0) return false;
     if (id === 'recon') {
       this.recon[s.team] = 18;
     } else if (id === 'plate') {
@@ -686,7 +748,7 @@ export class Match {
     } else {
       this.events.push({ type: 'flash', at });
       for (const s of this.soldiers) {
-        if (!s.alive) continue;
+        if (!s.alive || s.air) continue;
         if (s.team === g.owner.team && s !== g.owner) continue;
         const eye = s.eye();
         const d = dist3(at, eye);
