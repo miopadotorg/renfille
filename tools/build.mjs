@@ -6,18 +6,26 @@ import { readFile, writeFile } from 'node:fs/promises';
 const root = new URL('../', import.meta.url);
 const read = (p) => readFile(new URL(p, root), 'utf8');
 
-const js = await build({
-  entryPoints: [new URL('src/client/main.js', root).pathname],
-  bundle: true,
-  minify: true,
-  format: 'iife',
-  target: ['es2022'],
-  legalComments: 'none',
-  write: false,
-});
+const bundle = async (entry, define = {}) => {
+  const out = await build({
+    entryPoints: [new URL(entry, root).pathname],
+    bundle: true,
+    minify: true,
+    format: 'iife',
+    target: ['es2022'],
+    legalComments: 'none',
+    define,
+    write: false,
+  });
+  return out.outputFiles[0].text;
+};
+
+// The worker threads' code travels inside the page as a string.
+const worker = await bundle('src/client/worker.js');
+const js = await bundle('src/client/main.js', { __WORKER__: JSON.stringify(worker) });
 
 const license = (await read('node_modules/three/LICENSE')).trim().replace(/\*\//g, '* /');
-const code = `/*! Includes three.js (https://threejs.org)\n${license}\n*/\n${js.outputFiles[0].text}`.replace(/<\/script/gi, '<\\/script');
+const code = `/*! Includes three.js (https://threejs.org)\n${license}\n*/\n${js}`.replace(/<\/script/gi, '<\\/script');
 const css = await read('src/client/style.css');
 const html = (await read('src/client/template.html'))
   .replace('/*CSS*/', () => css)

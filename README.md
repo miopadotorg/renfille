@@ -115,8 +115,9 @@ standing in the open 20 m away is typically shot at after this long:
   scene
 - **Volumetric light:** shafts through the air cut by shadows, drifting height
   fog and glow round lamps and blasts
-- **Particle simulation:** rain, snow, embers, dust, sparks and debris run on the
-  graphics card and collide with the level
+- **GPU particles:** rain, snow, embers, dust and sparks run on the graphics card
+  and collide with the level. Debris, blood, shells, tracers, flashes and smoke
+  are moved there too, each kind in one draw
 - **Detailed models:** weapons, hands, soldiers, crates, containers, barrels and
   trees
 - Ambient occlusion, bloom, sun shafts, lens flare and motion blur
@@ -146,8 +147,14 @@ photographs.
 - **Adaptive resolution:** if frames run slow, the game lowers the resolution
   before it lowers the graphics level. It can be turned off in Settings
 - Sun shadows redraw every other frame unless there is time to spare
+- **4 CPU threads:** what the bots can see and which way they walk is worked out
+  on four threads beside the game's own. They are Web Workers, which run on the
+  player's processor, not on a server. Without them the game does it all itself
+- **Few draw calls:** a soldier or a fallen body is one skinned mesh per
+  material, and a dropped gun is one mesh
 - **Big battles:** on Open World, far-off soldiers are drawn as simple figures,
-  bots take turns planning their routes, and distant sounds are thinned out
+  bots think less often the further they are from you, and distant sounds are
+  thinned out
 
 ## Controls
 

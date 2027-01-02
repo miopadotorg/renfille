@@ -349,10 +349,82 @@ function template(team, level) {
 
 const meshesByJoint = (root) => JOINTS.map((name) => root.getObjectByName(name).children.filter((c) => c.isMesh));
 
+// Everyone but your own body is skinned: one mesh per material for the whole
+// soldier, each vertex pinned to its joint. A soldier then costs as many draw
+// calls as there are materials, not joints times materials.
+const skins = new Map();
+function skin(team, level) {
+  const key = `${team}:${level}`;
+  if (!skins.has(key)) {
+    const source = template(team, level);
+    const byMaterial = new Map();
+    JOINTS.forEach((name, bone) => {
+      for (const m of source.getObjectByName(name).children) {
+        if (!m.isMesh) continue;
+        const g = m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone();
+        for (const extra of Object.keys(g.attributes)) {
+          if (!['position', 'normal', 'uv', 'color'].includes(extra) || (extra === 'color' && !m.material.vertexColors)) g.deleteAttribute(extra);
+        }
+        m.updateMatrix();
+        g.applyMatrix4(m.matrix);
+        const count = g.attributes.position.count;
+        const index = new Uint16Array(count * 4);
+        const weight = new Float32Array(count * 4);
+        for (let i = 0; i < count; i++) {
+          index[i * 4] = bone;
+          weight[i * 4] = 1;
+        }
+        g.setAttribute('skinIndex', new THREE.BufferAttribute(index, 4));
+        g.setAttribute('skinWeight', new THREE.BufferAttribute(weight, 4));
+        if (!byMaterial.has(m.material)) byMaterial.set(m.material, []);
+        byMaterial.get(m.material).push(g);
+      }
+    });
+    skins.set(key, [...byMaterial].map(([material, parts]) => ({ material, geometry: mergeGeometries(parts, false) })));
+  }
+  return skins.get(key);
+}
+
+// The bare joints of a soldier, with the skeleton that skins hang on.
+const frames = new Map();
+function skeletonOf(team) {
+  if (!frames.has(team)) {
+    const bare = template(team, best).clone(true);
+    const meshes = [];
+    bare.traverse((o) => o.isMesh && meshes.push(o));
+    for (const m of meshes) m.removeFromParent();
+    frames.set(team, bare);
+  }
+  const root = frames.get(team).clone(true);
+  const bones = JOINTS.map((name) => root.getObjectByName(name));
+  return { root, skeleton: new THREE.Skeleton(bones, bones.map(() => new THREE.Matrix4())) };
+}
+
+const UNMOVED = new THREE.Matrix4();
+// Wide enough for any pose, lying down included.
+const REACH = new THREE.Sphere(new THREE.Vector3(0, 0.9, 0), 2.2);
+
+function dress(root, skeleton, team, level) {
+  return skin(team, level).map(({ geometry, material }) => {
+    const m = new THREE.SkinnedMesh(geometry, material);
+    m.castShadow = true;
+    m.boundingSphere = REACH.clone();
+    m.bind(skeleton, UNMOVED);
+    root.add(m);
+    return m;
+  });
+}
+
 // One of each level for both teams, so their shaders can be built up front.
 export function soldierSamples() {
   const group = new THREE.Group();
-  for (const team of [0, 1]) for (let level = best; level < SMALLEST.length; level++) group.add(template(team, level).clone(true));
+  for (const team of [0, 1]) {
+    for (let level = best; level < SMALLEST.length; level++) {
+      const { root, skeleton } = skeletonOf(team);
+      dress(root, skeleton, team, level);
+      group.add(root, template(team, level).clone(true));
+    }
+  }
   return group;
 }
 
@@ -431,15 +503,23 @@ export class Crowd {
 }
 
 export class SoldierModel {
-  constructor(team) {
+  // `plain` keeps a separate mesh on every joint, so that parts can be hidden.
+  constructor(team, { plain = false } = {}) {
     this.team = team;
     this.best = best;
     this.lod = best;
-    this.root = template(team, best).clone(true);
-    for (const name of JOINTS) this[name] = this.root.getObjectByName(name);
-    // The meshes hung on each joint, for every level used so far.
+    // The meshes worn, for every level used so far.
     this.sets = [];
-    this.sets[best] = meshesByJoint(this.root);
+    if (plain) {
+      this.root = template(team, best).clone(true);
+      this.sets[best] = meshesByJoint(this.root);
+    } else {
+      const { root, skeleton } = skeletonOf(team);
+      this.root = root;
+      this.skeleton = skeleton;
+      this.sets[best] = dress(root, skeleton, team, best);
+    }
+    for (const name of JOINTS) this[name] = this.root.getObjectByName(name);
     this.legL = { hip: this.hipL, knee: this.kneeL };
     this.legR = { hip: this.hipR, knee: this.kneeR };
     this.guns = new Map();
@@ -458,12 +538,22 @@ export class SoldierModel {
   setLod(level) {
     level = Math.max(level, this.best);
     if (level === this.lod) return;
-    this.sets[level] ||= meshesByJoint(template(this.team, level).clone(true));
-    JOINTS.forEach((name, i) => {
-      for (const m of this.sets[this.lod][i]) this[name].remove(m);
-      for (const m of this.sets[level][i]) this[name].add(m);
-    });
+    if (this.skeleton) {
+      for (const m of this.sets[this.lod]) this.root.remove(m);
+      if (this.sets[level]) this.root.add(...this.sets[level]);
+      else this.sets[level] = dress(this.root, this.skeleton, this.team, level);
+    } else {
+      this.sets[level] ||= meshesByJoint(template(this.team, level).clone(true));
+      JOINTS.forEach((name, i) => {
+        for (const m of this.sets[this.lod][i]) this[name].remove(m);
+        for (const m of this.sets[level][i]) this[name].add(m);
+      });
+    }
     this.lod = level;
+  }
+
+  dispose() {
+    this.skeleton?.dispose();
   }
 
   setWeapon(id, attach = {}) {
@@ -546,12 +636,24 @@ export class SoldierModel {
 // A falling body left behind when a soldier dies.
 export class Corpse {
   constructor(model, away) {
-    this.group = model.root.clone(true);
+    // A body may be walked up to later, so it gets a middling level of detail.
+    const { root, skeleton } = skeletonOf(model.team);
+    dress(root, skeleton, model.team, Math.max(1, model.best));
+    this.group = root;
+    this.skeleton = skeleton;
+    root.position.copy(model.root.position);
+    root.quaternion.copy(model.root.quaternion);
+    // It falls from the pose the soldier died in.
+    for (const name of JOINTS) {
+      const node = root.getObjectByName(name);
+      node.position.copy(model[name].position);
+      node.quaternion.copy(model[name].quaternion);
+    }
     this.t = 0;
     // Topple away from the shot, around the feet.
     const local = away ? wrapAngle(Math.atan2(-away.x, -away.z) - this.group.rotation.y) : Math.PI;
     this.axis = new THREE.Vector3(-Math.cos(local), 0, Math.sin(local)).normalize();
-    this.body = this.group.children[0];
+    this.body = this.group.getObjectByName('body');
     // Where each joint ends up once the muscles let go.
     const r = () => Math.random() - 0.5;
     const pose = {
@@ -565,8 +667,10 @@ export class Corpse {
     });
     this.hips = this.group.getObjectByName('hips');
     this.hipsY = this.hips.position.y;
-    // The weapon is left as a pickup, not clutched by the body.
-    this.group.getObjectByName('gunMount').visible = false;
+  }
+
+  dispose() {
+    this.skeleton.dispose();
   }
 
   update(dt) {

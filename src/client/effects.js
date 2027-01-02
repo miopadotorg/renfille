@@ -2,10 +2,39 @@
 import * as THREE from 'three';
 import { softSprite, flashSprite, holeSprite } from './textures.js';
 import { grenadeModel, buildGun } from './guns.js';
+import { GpuFx } from './gpufx.js';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 let textures = null;
-const MAX_PARTICLES = 900;
 const MAX_DECALS = 220;
+const MAX_RINGS = 64;
+
+// A gun lying on the ground is drawn in one piece, its parts' colours painted on.
+const lying = new Map();
+let lyingMaterial = null;
+function droppedGun(id, attach) {
+  const key = id + Object.values(attach || {}).join();
+  if (!lying.has(key)) {
+    const gun = buildGun(id, attach, true);
+    gun.updateMatrixWorld(true);
+    const parts = [];
+    gun.traverse((o) => {
+      // Sight glass is left out.
+      if (!o.isMesh || o.material.transparent) return;
+      const g = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone();
+      for (const extra of Object.keys(g.attributes)) if (extra !== 'position' && extra !== 'normal') g.deleteAttribute(extra);
+      g.applyMatrix4(o.matrixWorld);
+      const colour = o.material.color;
+      const data = new Float32Array(g.attributes.position.count * 3);
+      for (let i = 0; i < data.length; i += 3) data.set([colour.r, colour.g, colour.b], i);
+      g.setAttribute('color', new THREE.BufferAttribute(data, 3));
+      parts.push(g);
+    });
+    lying.set(key, mergeGeometries(parts, false));
+  }
+  lyingMaterial ||= new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.5, roughness: 0.55 });
+  return new THREE.Mesh(lying.get(key), lyingMaterial);
+}
 const rand = (a, b) => a + Math.random() * (b - a);
 
 export class Effects {
@@ -15,14 +44,6 @@ export class Effects {
     this.ground = map.terrain ? (x, z) => map.terrain.heightAt(x, z) : () => 0;
     this.root = new THREE.Group();
     scene.add(this.root);
-
-    this.particles = [];
-    this.pMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial(), MAX_PARTICLES);
-    this.pMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    this.pMesh.frustumCulled = false;
-    this.pMesh.count = 0;
-    this.pMesh.setColorAt(0, new THREE.Color());
-    this.root.add(this.pMesh);
 
     textures ||= {
       hole: holeSprite(),
@@ -40,19 +61,24 @@ export class Effects {
     this.decalNext = 0;
     this.root.add(this.decals);
 
-    this.tracers = [];
-    this.tracerGeo = new THREE.BoxGeometry(1, 1, 1);
-    this.tracerGeo.translate(0, 0, 0.5);
-
+    this.gpu = new GpuFx(this.root, textures);
     this.puffTex = textures.puff;
     this.glowTex = textures.glow;
     this.flashTex = textures.flash;
-    this.sprites = [];
     this.smokes = new Map();
     this.grenades = new Map();
     this.markers = new Map();
     this.barrageRings = [];
     this.drops = new Map();
+    // The marker rings under dropped guns, all in one draw.
+    this.rings = new THREE.InstancedMesh(
+      new THREE.RingGeometry(0.42, 0.48, 28).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({ color: '#ffd23f', transparent: true, depthWrite: false, side: THREE.DoubleSide }),
+      MAX_RINGS,
+    );
+    this.rings.count = 0;
+    this.rings.frustumCulled = false;
+    this.root.add(this.rings);
 
     this.lights = [0, 1, 2].map(() => {
       const l = new THREE.PointLight('#ffb060', 0, 14, 1.8);
@@ -67,9 +93,8 @@ export class Effects {
     this.sim = null;
   }
 
-  particle(x, y, z, vx, vy, vz, color, size, life, gravity = 12, bounce = true) {
-    if (this.particles.length >= MAX_PARTICLES) this.particles.shift();
-    this.particles.push({ x, y, z, vx, vy, vz, color, size, life, max: life, gravity, bounce, spin: rand(0, 6) });
+  particle(x, y, z, vx, vy, vz, color, size, life, gravity = 12) {
+    this.gpu.chip(x, y, z, vx, vy, vz, color, size, life, gravity, this.ground(x + vx * 0.25, z + vz * 0.25) + 0.012, rand(0, 6));
   }
 
   light(at, color, power, dur) {
@@ -80,29 +105,18 @@ export class Effects {
     slot.t = slot.dur = dur;
   }
 
-  sprite(tex, at, { size = 1, grow = 0, life = 1, color = '#fff', opacity = 1, additive = false, vel = null, fadeIn = 0 }) {
-    const s = new THREE.Sprite(new THREE.SpriteMaterial({
-      map: tex, color, transparent: true, depthWrite: false, opacity,
-      blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending,
-    }));
-    s.position.set(at.x, at.y, at.z);
-    s.scale.setScalar(size);
-    s.material.rotation = rand(0, 6.28);
-    this.root.add(s);
-    this.sprites.push({ s, size, grow, life, max: life, opacity, vel, fadeIn });
+  sprite(tex, at, options) {
+    this.gpu.sprite(tex, at, { ...options, turn: rand(0, 6.28) });
   }
 
   tracer(from, to, color = '#ffd27a', width = 0.018) {
-    const dir = new THREE.Vector3(to.x - from.x, to.y - from.y, to.z - from.z);
-    const len = dir.length();
+    const dir = { x: to.x - from.x, y: to.y - from.y, z: to.z - from.z };
+    const len = Math.hypot(dir.x, dir.y, dir.z);
     if (len < 1.5) return;
-    dir.divideScalar(len);
-    const m = new THREE.Mesh(this.tracerGeo, new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false }));
-    m.position.set(from.x, from.y, from.z);
-    m.lookAt(to.x, to.y, to.z);
-    m.scale.set(width, width, 0.01);
-    this.root.add(m);
-    this.tracers.push({ m, from: new THREE.Vector3(from.x, from.y, from.z), dir, len, d: 0 });
+    dir.x /= len;
+    dir.y /= len;
+    dir.z /= len;
+    this.gpu.tracer(from, dir, len, color, width);
   }
 
   impact(at, normal, mat) {
@@ -187,37 +201,30 @@ export class Effects {
 
   syncSmokes(list, dt) {
     const alive = new Set();
+    this.gpu.clouds.clear();
     for (const s of list) {
       alive.add(s.id);
       let cloud = this.smokes.get(s.id);
       if (!cloud) {
         cloud = [];
         for (let i = 0; i < 34; i++) {
-          const m = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.puffTex, color: i % 2 ? '#aeb4b4' : '#8f9697', transparent: true, depthWrite: false, opacity: 0 }));
           const off = new THREE.Vector3(rand(-1, 1), rand(-0.5, 0.75), rand(-1, 1));
           if (off.length() > 1) off.normalize();
-          this.root.add(m);
-          cloud.push({ m, off, spin: rand(-0.25, 0.25), size: rand(2, 3.2) });
+          cloud.push({ off, turn: 0, spin: rand(-0.25, 0.25), size: rand(2, 3.2), color: i % 2 ? '#aeb4b4' : '#8f9697' });
         }
         this.smokes.set(s.id, cloud);
       }
       const grow = Math.min(1, s.t / 1.2);
       const fade = Math.min(1, Math.max(0, (s.duration - s.t) / 2.5));
       for (const p of cloud) {
-        p.m.position.set(s.x + p.off.x * s.radius * 0.72 * grow, Math.max(0.4, s.y + p.off.y * s.radius * 0.55 * grow), s.z + p.off.z * s.radius * 0.72 * grow);
-        p.m.scale.setScalar(p.size * (0.3 + grow * 0.7));
-        p.m.material.rotation += p.spin * dt;
-        p.m.material.opacity = 0.92 * fade * grow;
+        p.turn += p.spin * dt;
+        this.gpu.puff(
+          s.x + p.off.x * s.radius * 0.72 * grow, Math.max(0.4, s.y + p.off.y * s.radius * 0.55 * grow), s.z + p.off.z * s.radius * 0.72 * grow,
+          p.size * (0.3 + grow * 0.7), 0.92 * fade * grow, p.color, p.turn,
+        );
       }
     }
-    for (const [id, cloud] of this.smokes) {
-      if (alive.has(id)) continue;
-      for (const p of cloud) {
-        this.root.remove(p.m);
-        p.m.material.dispose();
-      }
-      this.smokes.delete(id);
-    }
+    for (const id of this.smokes.keys()) if (!alive.has(id)) this.smokes.delete(id);
   }
 
   syncGrenades(list, dt) {
@@ -334,30 +341,32 @@ export class Effects {
   // Weapons lying where their owners fell.
   syncDrops(list, time) {
     const alive = new Set();
+    let n = 0;
     for (const d of list) {
       const key = d.id + d.weapon;
       alive.add(key);
-      let m = this.drops.get(key);
-      if (!m) {
-        m = new THREE.Group();
-        const gun = buildGun(d.weapon, d.attach, true);
-        gun.rotation.z = Math.PI / 2;
-        gun.rotation.y = (d.id % 7) * 0.9;
-        gun.position.y = 0.06;
-        const ring = new THREE.Mesh(new THREE.RingGeometry(0.42, 0.48, 28), new THREE.MeshBasicMaterial({ color: '#ffd23f', transparent: true, depthWrite: false, side: THREE.DoubleSide }));
-        ring.rotation.x = -Math.PI / 2;
-        ring.position.y = 0.025;
-        m.add(gun, ring);
-        m.userData.ring = ring;
-        this.root.add(m);
-        this.drops.set(key, m);
+      let gun = this.drops.get(key);
+      if (!gun) {
+        gun = droppedGun(d.weapon, d.attach);
+        gun.rotation.set(0, (d.id % 7) * 0.9, Math.PI / 2);
+        this.root.add(gun);
+        this.drops.set(key, gun);
       }
-      m.position.set(d.x, d.y, d.z);
-      m.userData.ring.material.opacity = 0.3 + Math.sin(time * 4) * 0.15;
+      gun.position.set(d.x, d.y + 0.06, d.z);
+      if (n < MAX_RINGS) {
+        this.dummy.position.set(d.x, d.y + 0.025, d.z);
+        this.dummy.rotation.set(0, 0, 0);
+        this.dummy.scale.setScalar(1);
+        this.dummy.updateMatrix();
+        this.rings.setMatrixAt(n++, this.dummy.matrix);
+      }
     }
-    for (const [key, m] of this.drops) {
+    this.rings.count = n;
+    this.rings.instanceMatrix.needsUpdate = true;
+    this.rings.material.opacity = 0.3 + Math.sin(time * 4) * 0.15;
+    for (const [key, gun] of this.drops) {
       if (alive.has(key)) continue;
-      this.root.remove(m);
+      this.root.remove(gun);
       this.drops.delete(key);
     }
   }
@@ -378,72 +387,8 @@ export class Effects {
     });
   }
 
-  update(dt, cameraPos) {
-    const d = this.dummy;
-    let n = 0;
-    const keep = [];
-    for (const p of this.particles) {
-      p.life -= dt;
-      if (p.life <= 0) continue;
-      p.vy -= p.gravity * dt;
-      p.x += p.vx * dt;
-      p.y += p.vy * dt;
-      p.z += p.vz * dt;
-      const floor = this.ground(p.x, p.z) + 0.012;
-      if (p.bounce && p.y < floor) {
-        p.y = floor;
-        p.vy *= -0.3;
-        p.vx *= 0.5;
-        p.vz *= 0.5;
-      }
-      d.position.set(p.x, p.y, p.z);
-      d.rotation.set(p.spin, p.spin * 2 + p.life * 8, 0);
-      d.scale.setScalar(p.size * Math.min(1, (p.life / p.max) * 2));
-      d.updateMatrix();
-      this.pMesh.setMatrixAt(n, d.matrix);
-      this.pMesh.setColorAt(n, this.color.set(p.color));
-      n++;
-      keep.push(p);
-    }
-    this.particles = keep;
-    this.pMesh.count = n;
-    this.pMesh.instanceMatrix.needsUpdate = true;
-    if (this.pMesh.instanceColor) this.pMesh.instanceColor.needsUpdate = true;
-
-    this.tracers = this.tracers.filter((t) => {
-      t.d += dt * 210;
-      const head = Math.min(t.len, t.d);
-      const tail = Math.max(0, t.d - 5);
-      if (tail >= t.len) {
-        this.root.remove(t.m);
-        t.m.material.dispose();
-        return false;
-      }
-      t.m.position.copy(t.from).addScaledVector(t.dir, tail);
-      t.m.scale.z = Math.max(0.01, head - tail);
-      return true;
-    });
-
-    this.sprites = this.sprites.filter((e) => {
-      e.life -= dt;
-      if (e.life <= 0) {
-        this.root.remove(e.s);
-        e.s.material.dispose();
-        return false;
-      }
-      const age = e.max - e.life;
-      e.s.scale.setScalar(e.size + e.grow * age * (e.life / e.max + 0.4));
-      if (e.vel) {
-        e.s.position.x += e.vel.x * dt;
-        e.s.position.y += e.vel.y * dt;
-        e.s.position.z += e.vel.z * dt;
-        e.vel.x *= 1 - dt;
-        e.vel.z *= 1 - dt;
-      }
-      const inK = e.fadeIn ? Math.min(1, age / e.fadeIn) : 1;
-      e.s.material.opacity = e.opacity * inK * Math.min(1, (e.life / e.max) * 1.4);
-      return true;
-    });
+  update(dt) {
+    this.gpu.update(dt);
 
     for (const l of this.lights) {
       l.t = Math.max(0, l.t - dt);
@@ -453,6 +398,7 @@ export class Effects {
 
   dispose() {
     this.scene.remove(this.root);
+    for (const gun of this.drops.values()) this.root.remove(gun);
     this.root.traverse((o) => {
       o.geometry?.dispose();
       if (o.material && !Array.isArray(o.material)) o.material.dispose();

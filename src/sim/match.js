@@ -1,5 +1,6 @@
 // The match: owns the world and soldiers, resolves damage and advances time.
 // It has no DOM or rendering code so it can run headless in tests.
+import { canSee } from './sense.js';
 import { makeRng, dist3, dist2D, wrapAngle, dirFromAngles } from '../core/math.js';
 import { MAPS, SEEDED } from './maps/index.js';
 import { checkedLevel } from './maps/generate.js';
@@ -173,6 +174,8 @@ export class Match {
     this.thinned = this.teamSize > 25;
     this.ticks = 0;
     this.pathBudget = 0;
+    // Worker threads that answer the bots' sight and route questions, if any.
+    this.senses = null;
     for (let i = 0; i < this.teamSize * 2; i++) {
       const team = i < this.teamSize ? 0 : 1;
       const human = i === 0 && this.opts.human;
@@ -254,8 +257,8 @@ export class Match {
     }
     const firstEvent = this.events.length;
     this.ticks++;
-    // Paths that may be searched this tick on a big map.
-    this.pathBudget = this.thinned ? 2 : 3;
+    // Routes that may be asked for this tick on a big map. Workers take more.
+    this.pathBudget = this.senses ? 12 : this.thinned ? 2 : 3;
 
     for (const s of this.soldiers) {
       if (!s.alive) continue;
@@ -301,6 +304,7 @@ export class Match {
       else if (e.type === 'footstep' && e.loud && e.soldier.perk !== 'lightfoot') this.sounds.push({ soldier: e.soldier, range: 11 });
       else if (e.type === 'reload') this.sounds.push({ soldier: e.soldier, range: 8 });
     }
+    this.senses?.flush();
   }
 
   respawn(s) {
@@ -338,17 +342,7 @@ export class Match {
 
   // Clear line of sight, including smoke clouds.
   canSee(a, b) {
-    for (const s of this.smokes) {
-      const grown = s.radius * Math.min(1, s.t / 1.2);
-      if (s.t > s.duration - 1) continue;
-      const dx = b.x - a.x;
-      const dy = b.y - a.y;
-      const dz = b.z - a.z;
-      const len2 = dx * dx + dy * dy + dz * dz || 1;
-      const k = Math.max(0, Math.min(1, ((s.x - a.x) * dx + (s.y - a.y) * dy + (s.z - a.z) * dz) / len2));
-      if (Math.hypot(a.x + dx * k - s.x, a.y + dy * k - s.y, a.z + dz * k - s.z) < grown * 0.9) return false;
-    }
-    return this.world.lineOfSight(a, b);
+    return canSee(this.world, this.smokes, a, b);
   }
 
   shoot(shooter) {

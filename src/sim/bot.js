@@ -4,6 +4,7 @@
 import { clamp, wrapAngle, anglesTo, dist2D, dist3 } from '../core/math.js';
 import { emptyCmd, STAND_H } from './soldier.js';
 import { GRENADE } from './weapons.js';
+import { partInSight, exposure, laneCost } from './sense.js';
 
 const DEG = Math.PI / 180;
 
@@ -29,16 +30,13 @@ export const SKILLS = {
   },
 };
 
-// What of a soldier can show: height as a share of their own, metres to the
-// side, and how much seeing it gives away. Adds up to 1.
-const BODY = [[0.9, 0, 0.2], [0.68, 0, 0.25], [0.72, 0.2, 0.15], [0.72, -0.2, 0.15], [0.48, 0, 0.15], [0.2, 0, 0.1]];
-
 export class BotBrain {
   constructor(match, soldier, skill, role) {
     this.match = match;
     this.soldier = soldier;
     this.skill = SKILLS[skill] || SKILLS.regular;
     this.role = role;
+    this.pathSeq = 0;
     this.reset();
   }
 
@@ -46,6 +44,9 @@ export class BotBrain {
     this.memory = new Map();
     this.target = null;
     this.path = null;
+    // A route asked of a worker before this is no longer wanted.
+    this.pathSeq++;
+    this.waiting = false;
     this.pathGoal = null;
     this.pathIdx = 0;
     this.repathT = 0;
@@ -111,35 +112,15 @@ export class BotBrain {
     this.alert(attacker, from ? { x: from.x, y: attacker.pos.y, z: from.z } : attacker.pos, 2, 0.5);
   }
 
-  // How plainly an enemy shows from `eye`, from 0 to 1: the share of the body in
-  // sight, less when it is framed by a window, a doorway or a crack rather than
-  // standing clear, and less again under a roof. `part` is the part already known to be in sight.
-  exposure(eye, e, part) {
-    const { world } = this.match;
-    const { x, y, z } = e.pos;
-    const dx = x - eye.x;
-    const dz = z - eye.z;
-    const d = Math.hypot(dx, dz) || 1;
-    const sees = (up, side) => world.lineOfSight(eye, { x: x - (dz / d) * side, y: y + up, z: z + (dx / d) * side });
-    let share = 0;
-    for (const [up, side, weight] of BODY) if (sees(e.height * up, side)) share += weight;
-    const beside = e.height * (part === 'head' ? 0.9 : 0.68);
-    const clear = (sees(beside, 1.1) ? 1 : 0) + (sees(beside, -1.1) ? 1 : 0);
-    // Indoors is dim to someone looking in from outside.
-    const roofed = (p, up) => world.raycast(p.x, p.y + up, p.z, 0, 1, 0, 6) !== null;
-    const dim = roofed(e.pos, e.height) && !roofed(eye, 0.2) ? 0.65 : 1;
-    return Math.max(0.1, share) * (clear === 2 ? 1 : clear ? 0.75 : 0.35) * dim;
-  }
-
   // How fast an enemy in sight is noticed, in shares of the whole per second.
-  noticeRate(eye, e, m, part, d, off) {
+  noticeRate(e, m, share, d, off) {
     const { match, soldier: s, skill } = this;
     let rate = 1.3 - Math.min(1, d / skill.view);
     // The corner of the eye is slow.
     rate *= 1.25 - 0.8 * Math.min(1, off);
     const speed = Math.hypot(e.vel.x, e.vel.z);
     rate *= speed > 4 ? 1.35 : speed > 1.5 ? 1.1 : 0.75;
-    rate *= (this.exposure(eye, e, part) * (e.height / STAND_H)) ** 0.8;
+    rate *= (share * (e.height / STAND_H)) ** 0.8;
     // Muzzle flash gives anyone away, and a warning helps.
     if (match.time - e.lastShot < 0.6) rate *= 2.5;
     if (match.time - m.known < 3) rate *= 1.3;
@@ -172,19 +153,27 @@ export class BotBrain {
       const m = this.mem(e);
       const d = dist3(s.pos, e.pos);
       let part = null;
+      let share = 0;
       let off = 0;
       if (d < skill.view && (!near || near.includes(e))) {
         off = Math.abs(wrapAngle(Math.atan2(-(e.pos.x - s.pos.x), -(e.pos.z - s.pos.z)) - this.yaw));
         const wide = match.time - m.seen < 1.2 ? 1.35 : 1;
         if (off < (skill.fov / 2) * wide || d < 1.6) {
-          if (match.canSee(eye, e.chest())) part = 'chest';
-          else if (match.canSee(eye, e.eye())) part = 'head';
+          if (match.senses) {
+            const answer = match.senses.look(this, e, eye);
+            // No word back yet: nothing is gained or forgotten.
+            if (!answer) continue;
+            ({ part, share } = answer);
+          } else {
+            part = partInSight(match.world, match.smokes, eye, e.pos, e.height);
+            if (part && !m.visible) share = exposure(match.world, eye, e.pos, e.height, part);
+          }
         }
       }
       if (part) {
         // Nobody takes quite as long twice.
         if (m.aw <= 0) m.luck = match.rng.range(0.75, 1.3);
-        const rate = m.visible ? 1 / skill.notice : this.noticeRate(eye, e, m, part, d, off);
+        const rate = m.visible ? 1 / skill.notice : this.noticeRate(e, m, share, d, off);
         m.aw = Math.min(1.3, m.aw + rate * dt);
       } else {
         m.aw = Math.max(0, m.aw - dt * 0.45);
@@ -358,8 +347,7 @@ export class BotBrain {
     this.repathT -= dt;
     const moved = this.pathGoal ? dist2D(goal, this.pathGoal) + Math.abs(goal.y - this.pathGoal.y) : Infinity;
     const big = match.map.big;
-    if ((!this.path || this.repathT <= 0 || moved > (big ? 5 : 2)) && (!big || match.pathBudget-- > 0)) {
-      // Teammates favour different routes so the squad does not bunch up.
+    if (!this.waiting && (!this.path || this.repathT <= 0 || moved > (big ? 5 : 2)) && (!big || match.pathBudget-- > 0)) {
       const lane = (this.role - 1) * 9;
       // A long march is planned a stretch at a time.
       // Each soldier swings a little wide of the straight line, so that a crowd
@@ -376,24 +364,23 @@ export class BotBrain {
         const z = s.pos.z + dz * step + dx * wide;
         to = { x, y: match.world.groundAt(x, z), z };
       }
-      this.path = match.nav.findPath(s.pos, to, (n) => {
-        let cost = 0;
-        if (lane && Math.abs(n.x - lane) < 4) cost -= 0.15;
-        return cost;
-      });
+      if (match.senses) match.senses.path(this, s.pos, to, lane);
+      else {
+        this.path = match.nav.findPath(s.pos, to, laneCost(lane));
+        this.pathIdx = 1;
+      }
       this.pathGoal = { ...goal };
-      this.pathIdx = 1;
       this.repathT = (big ? 5 : 2.5) + match.rng() * 1.5;
     }
     if (!this.path) {
-      // Still waiting for a turn to plan: head straight there.
+      // Still waiting for a route: head straight there.
       const d = dist2D(s.pos, goal);
-      if (big && d > 1) {
+      if ((big || this.waiting) && d > 1) {
         const dx = (goal.x - s.pos.x) / d;
         const dz = (goal.z - s.pos.z) / d;
         if (this.canStep(dx, dz)) this.wish = { x: dx, z: dz };
       }
-      return big ? d : 0;
+      return big || this.waiting ? d : 0;
     }
     let node = this.path[this.pathIdx];
     while (node && dist2D(s.pos, node) < 0.38 && Math.abs(s.pos.y - node.y) < 0.7) node = this.path[++this.pathIdx];

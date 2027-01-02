@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { Match, loadLevel } from '../sim/match.js';
+import { startPlanner } from './threads.js';
 import { MODES } from '../sim/modes.js';
 import { clamp, damp, lerp, wrapAngle, anglesTo, dist3 } from '../core/math.js';
 import { buildLevel } from './scene.js';
@@ -67,6 +68,8 @@ class Game {
     this.clock = 0;
     this.autoLevel = clamp(store.autoLevel ?? 3, 0, 3);
     this.sight = new Visibility();
+    // Four threads that work out what the bots see and which way they walk.
+    this.planner = startPlanner();
     // Lowered on the fly when frames run slow.
     this.renderScale = 1;
     this.frameCount = 0;
@@ -373,6 +376,7 @@ class Game {
     const look = photo ? `${match.map.id}:${tier}` : match.map.id;
     const sameMap = this.mapId === look;
     this.match = match;
+    this.planner.use(match);
     if (!sameMap) {
       if (this.level) {
         this.scene.remove(this.level.root);
@@ -404,7 +408,10 @@ class Game {
     this.effects = new Effects(this.scene, match.map.theme, match.map);
     this.post?.setLevel(this.level, match.map, this.effects.lights);
     this.makeParticles();
-    for (const m of this.models) this.scene.remove(m.root);
+    for (const m of this.models) {
+      this.scene.remove(m.root);
+      m.dispose();
+    }
     for (const crowd of this.crowds || []) {
       this.scene.remove(crowd.mesh);
       crowd.dispose();
@@ -414,7 +421,7 @@ class Game {
     const q = this.quality();
     setSoldierDetail(!this.touch && q !== 'low' && q !== 'medium');
     this.sight.setMap(match.map, match.world);
-    for (const c of this.corpses) this.scene.remove(c.group);
+    for (const c of this.corpses) this.removeCorpse(c);
     this.corpses = [];
     this.models = match.soldiers.map((s) => {
       const model = new SoldierModel(s.team);
@@ -424,7 +431,7 @@ class Game {
     this.prevPos = match.soldiers.map((s) => ({ ...s.pos }));
     // Your own body: legs you can look down at, and a whole shadow.
     if (this.self) this.scene.remove(this.self.root);
-    this.self = match.player ? new SoldierModel(match.player.team) : null;
+    this.self = match.player ? new SoldierModel(match.player.team, { plain: true }) : null;
     if (this.self) this.scene.add(this.self.root);
     this.selfKey = null;
     const samples = soldierSamples();
@@ -617,7 +624,7 @@ class Game {
   endReplay() {
     if (!this.replay) return;
     this.replay = null;
-    for (const c of this.replayCorpses) this.scene.remove(c.group);
+    for (const c of this.replayCorpses) this.removeCorpse(c);
     this.replayCorpses = [];
     for (const c of this.corpses) c.group.visible = true;
     document.getElementById('hud').classList.remove('replay');
@@ -912,7 +919,7 @@ class Game {
           this.hud.death(null);
           this.input.yaw = me.yaw;
           this.input.pitch = 0;
-          for (const c of this.corpses) this.scene.remove(c.group);
+          for (const c of this.corpses) this.removeCorpse(c);
           this.corpses = [];
           this.prevPos = m.soldiers.map((s) => ({ ...s.pos }));
           if (m.mode.round > 1) banner(`Round ${m.mode.round}`, '', '', 2);
@@ -1151,13 +1158,16 @@ class Game {
     }
   }
 
+  removeCorpse(corpse) {
+    this.scene.remove(corpse.group);
+    corpse.dispose();
+  }
+
   addCorpse(model, away, list) {
-    // A body may be walked up to later, so it gets a middling level of detail.
-    model.setLod(1);
     const corpse = new Corpse(model, away);
     this.scene.add(corpse.group);
     list.push(corpse);
-    if (list.length > (this.match.map.big ? 18 : 10)) this.scene.remove(list.shift().group);
+    if (list.length > (this.match.map.big ? 18 : 10)) this.removeCorpse(list.shift());
     return corpse;
   }
 
@@ -1216,7 +1226,7 @@ class Game {
     }
     this.corpses = this.corpses.filter((c) => {
       const keep = c.update(dt);
-      if (!keep) this.scene.remove(c.group);
+      if (!keep) this.removeCorpse(c);
       return keep;
     });
   }
@@ -1286,7 +1296,7 @@ class Game {
     this.effects.syncBattles(this.state === 'menu' ? [] : match.territory.battles, match.world, this.clock);
     this.effects.syncBarrages(match.barrages);
     this.effects.syncDrops(match.drops, this.clock);
-    this.effects.update(fdt, this.camera.position);
+    this.effects.update(fdt);
     this.particles.update(fdt, this.camera.position);
 
     const look = this.input.takeLook();
