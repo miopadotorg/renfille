@@ -12,6 +12,8 @@ const TAKE = 8;
 const BATTLE_TIME = 60;
 // How close the two sides must be to count as meeting.
 const MEET = 14;
+// A side with a person on it drags its own zone if they have not for this long.
+const PATIENCE = 60;
 
 const toSegment = (x, z, b) => {
   const dx = b.x1 - b.x0;
@@ -41,8 +43,8 @@ export class Territory {
     this.nextId = 1;
     this.tickT = 0;
     this.autoWait = 6;
-    // A side with a person on it waits for their orders.
-    this.callWait = [0, 1].map((team) => 18 + team * 7);
+    // Seconds until each side's commander next drags a zone of their own accord.
+    this.callWait = [0, 1].map((team) => (match.player?.team === team ? PATIENCE : 18 + team * 7));
     // Changes whenever the picture does, so the map knows to redraw.
     this.version = 1;
 
@@ -57,6 +59,13 @@ export class Territory {
       this.owner[i] = team;
       this.held[team]++;
     }
+    this.start = this.share(0);
+  }
+
+  // How far ahead team 0 is on ground, from -1 to 1. Measured from the opening
+  // split, which is not exactly even on every map.
+  lead() {
+    return (this.share(0) - this.start) * 2;
   }
 
   centreOf(i) {
@@ -132,6 +141,7 @@ export class Territory {
     if (!foreign) return null;
     // Each side fights for one zone of its own, which replaces any spontaneous one.
     this.battles = this.battles.filter((b) => b.by !== team && b.by !== -1);
+    this.callWait[team] = this.match.player?.team === team ? PATIENCE : 25 + this.match.rng() * 20;
     return this.raise(team, zone);
   }
 
@@ -150,7 +160,7 @@ export class Territory {
     if (winner >= 0) this.eachCell(battle, (i) => this.set(i, winner));
     this.match.events.push({ type: 'battleEnd', zone: battle, team: winner });
     for (const bot of this.match.bots) bot.objectiveT = 0;
-    if (battle.by >= 0) this.callWait[battle.by] = 25 + this.match.rng() * 20;
+    if (battle.by >= 0) this.callWait[battle.by] = this.match.player?.team === battle.by ? PATIENCE : 25 + this.match.rng() * 20;
     this.autoWait = 20;
   }
 
@@ -216,11 +226,10 @@ export class Territory {
     else if (battle.left <= 0) this.finish(battle, -1);
   }
 
-  // A side without a person in charge drags zones of its own.
+  // Each side's commander drags zones of its own. Where a person is in charge,
+  // only after leaving it to them for a while.
   command(dt) {
-    const player = this.match.player;
     for (let team = 0; team < 2; team++) {
-      if (player && player.team === team) continue;
       if (this.battles.some((b) => b.by === team)) continue;
       if ((this.callWait[team] -= dt) > 0) continue;
       this.callWait[team] = 10;

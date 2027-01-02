@@ -418,7 +418,7 @@ export class Hud {
     this.set('score-them', String(mode.score[1 - team]));
     this.set('clock', `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`);
     const def = MODES.find((m) => m.id === match.opts.modeId);
-    this.set('modeline', `${esc(def.name)} · ${mode.round ? `Round ${mode.round} · first to ${mode.limit}` : `first to ${mode.limit}`}${mode.overtime ? ' · OVERTIME' : ''} · ground ${Math.round(match.territory.share(team) * 100)}%`);
+    this.set('modeline', `${esc(def.name)} · ${mode.round ? `Round ${mode.round} · first to ${mode.limit}` : `first to ${mode.limit}`}${mode.overtime ? ' · OVERTIME' : ''} · ground ${Math.round(match.territory.share(team) * 100)}%${mode.ground[team] ? ` (+${mode.ground[team]})` : ''}`);
     $('bar-us').style.width = `${Math.min(100, (mode.score[team] / mode.limit) * 100)}%`;
     $('bar-them').style.width = `${Math.min(100, (mode.score[1 - team] / mode.limit) * 100)}%`;
     const alive = [0, 1].map((k) => match.soldiers.filter((s) => s.team === k).map((s) => `<i class="${s.alive ? '' : 'off'}"></i>`).join(''));

@@ -2,11 +2,17 @@
 import { dist2D } from '../core/math.js';
 
 export const MODES = [
-  { id: 'tdm', name: 'Team Deathmatch', desc: 'Race to the kill target, which grows with team size.', limit: 40, time: 540 },
-  { id: 'dom', name: 'Domination', desc: 'Hold flags A, B and C. First to 200.', limit: 200, time: 600 },
-  { id: 'hill', name: 'Hotzone', desc: 'Hold the moving zone. First to 120.', limit: 120, time: 480 },
-  { id: 'elim', name: 'Last Squad', desc: 'One life per round. First to 5 rounds.', limit: 5, time: 90 },
+  { id: 'tdm', name: 'Team Deathmatch', desc: 'Kills and held ground score. The target grows with team size.', limit: 40, time: 540 },
+  { id: 'dom', name: 'Domination', desc: 'Hold flags A, B and C. Ground scores too. First to 200.', limit: 200, time: 600 },
+  { id: 'hill', name: 'Hotzone', desc: 'Hold the moving zone. Ground scores too. First to 120.', limit: 120, time: 480 },
+  { id: 'elim', name: 'Last Squad', desc: 'One life per round. Ground wins a timeout. First to 5 rounds.', limit: 5, time: 90 },
 ];
+
+// Ground points: the side holding more of the field earns this share of the
+// score target each second, times its lead (1 would be the whole field to none).
+// At 60% against 40% that is about half the target in five minutes.
+const GROUND_RATE = 0.008;
+const GROUND_EVERY = 10;
 
 const inside = (s, z) => s.alive && dist2D(s.pos, z) <= z.r && s.pos.y - z.y > -0.6 && s.pos.y - z.y < 1.6;
 
@@ -54,11 +60,32 @@ class Mode {
     this.timeLeft = this.time;
     this.zones = [];
     this.respawn = true;
+    // How much of each score came from holding ground.
+    this.ground = [0, 0];
+    this.groundOwed = [0, 0];
+    this.groundT = 0;
+  }
+
+  scoreGround(dt) {
+    this.groundT += dt;
+    if (this.groundT < GROUND_EVERY) return;
+    const lead = this.match.territory.lead();
+    const team = lead > 0 ? 0 : 1;
+    // Fractions are carried over, so small matches are not rounded to nothing.
+    this.groundOwed[team] += this.limit * Math.abs(lead) * GROUND_RATE * this.groundT;
+    this.groundT = 0;
+    const points = Math.floor(this.groundOwed[team]);
+    if (!points) return;
+    this.groundOwed[team] -= points;
+    this.ground[team] += points;
+    this.score[team] += points;
+    this.match.events.push({ type: 'ground', team, points });
   }
 
   update(dt) {
     this.timeLeft -= dt;
     this.tick(dt);
+    this.scoreGround(dt);
     const lead = this.score[0] === this.score[1] ? -1 : this.score[0] > this.score[1] ? 0 : 1;
     if (this.score[0] >= this.limit || this.score[1] >= this.limit) this.match.end(lead);
     else if (this.timeLeft <= 0) this.match.end(lead);
@@ -197,6 +224,9 @@ class Elimination extends Mode {
         this.zones = [{ ...newZone(b), name: 'B' }];
         match.events.push({ type: 'overtime' });
       } else {
+        // Out of time: the side holding more ground takes the round.
+        const held = match.territory.lead();
+        if (Math.abs(held) >= 0.02) return this.finishRound(held > 0 ? 0 : 1);
         const a = alive[0] * 1000 + hp[0];
         const b = alive[1] * 1000 + hp[1];
         return this.finishRound(a === b ? -1 : a > b ? 0 : 1);

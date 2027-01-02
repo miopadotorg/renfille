@@ -492,7 +492,7 @@ class Game {
     this.audio.startAmbient(match.map.theme);
     const mode = MODES.find((m) => m.id === c.mode);
     const n = match.teamSize;
-    const goal = mode.id === 'tdm' ? `First to ${match.mode.limit} kills.` : mode.desc;
+    const goal = mode.id === 'tdm' ? `First to ${match.mode.limit} points: kills and ground.` : mode.desc;
     this.hud.banner(mode.name, `${n} v ${n} · ${goal}`, '', 3);
     // A first look at who holds what.
     this.hud.peek(4);

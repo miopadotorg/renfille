@@ -245,6 +245,9 @@ details summary { cursor: pointer; padding: 6px 0; font-weight: 700; }
 .stats b { display: block; font-size: 22px; }
 .stats span { font-size: 11px; opacity: 0.6; }
 .final { text-align: center; font-size: 28px; margin: 0 0 10px; }
+.panel .ground { margin: -6px 0 8px; text-align: center; font-size: 13px; opacity: 0.85; }
+.ground .ally { color: var(--blue); }
+.ground .foe { color: var(--red); }
 
 /* Touch controls */
 #touch { position: fixed; inset: 0; z-index: 4; touch-action: none; }

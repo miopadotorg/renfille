@@ -73,12 +73,17 @@ under Settings → Pages and point a `CNAME` DNS record for it at
 - Hold the majority inside it for about 8 seconds and your team takes all of it.
   It is called off after 60 seconds if neither side manages that
 - The enemy drags zones too, and one also appears where the two sides run into
-  each other
+  each other. If you have not dragged one for a minute, your squad picks its own
 - The radar shows everyone as a blue or red circle. Turn "Zone map: show everyone
   on the radar" off in Settings to have enemies show only when heard or swept
 
-The zone war is shown beside the score as your share of the ground. It does not
-add points: each mode is won the same way as before.
+**Holding ground scores.** The line under the score shows your share of the field
+and, in brackets, the points it has earned you.
+
+- Team Deathmatch, Domination and Hotzone: every 10 seconds the side holding more
+  ground gets points, more for a bigger lead. At 60% against 40%, that is about
+  half the score target over five minutes
+- Last Squad: when a round runs out of time, the side holding more ground takes it
 
 ## Graphics
 

@@ -81,6 +81,40 @@ test('the enemy drags zones too, and both sides go to fight there', () => {
   }
 });
 
+test('holding more ground scores points, fairly', () => {
+  const m = make({ mapId: 'wildlands', modeId: 'dom', teamSize: 3, limit: 0 });
+  const { mode, territory: t } = m;
+  for (let i = 0; i < 60; i++) mode.scoreGround(10);
+  assert.deepEqual(mode.score, [0, 0], 'nothing for the opening split');
+  // Give team 0 six tenths of the field.
+  for (let i = 0; t.share(0) < 0.6; i++) t.set(i, 0);
+  for (let i = 0; i < 30; i++) mode.scoreGround(10);
+  assert.ok(mode.score[0] >= 85 && mode.score[0] <= 100, String(mode.score[0]));
+  assert.equal(mode.score[1], 0);
+  assert.equal(mode.ground[0], mode.score[0]);
+  assert.ok(m.events.some((e) => e.type === 'ground' && e.team === 0));
+});
+
+test('a round of Last Squad that times out goes to the side with more ground', () => {
+  const m = make({ modeId: 'elim' });
+  const { mode, territory: t } = m;
+  for (let i = t.owner.length - 1; t.share(1) < 0.6; i--) t.set(i, 1);
+  mode.overtime = true;
+  mode.zones = [{ ...m.map.zones[0], owner: -1, cap: 0, capTeam: -1 }];
+  mode.timeLeft = 0;
+  mode.update(1 / 60);
+  assert.deepEqual(mode.score, [0, 1]);
+});
+
+test('a squad left without orders picks a zone of its own after a minute', () => {
+  const m = make();
+  const t = m.territory;
+  t.command(59);
+  assert.equal(t.battles.filter((b) => b.by === 0).length, 0);
+  t.command(2);
+  assert.equal(t.battles.filter((b) => b.by === 0).length, 1);
+});
+
 test('battle zones appear and are settled in a real match', () => {
   for (const [mapId, teamSize] of [['foundry', 3], ['openworld', 50]]) {
     const m = make({ mapId, teamSize, human: false });

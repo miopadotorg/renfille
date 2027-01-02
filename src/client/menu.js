@@ -305,6 +305,7 @@ export class Menu {
     $('end').innerHTML = `<div class="panel">
       <h2 class="${outcome}">${title}</h2>
       <p class="final"><b class="ally">${match.mode.score[match.player.team]}</b> – <b class="foe">${match.mode.score[1 - match.player.team]}</b></p>
+      ${match.mode.respawn ? `<p class="ground">From holding ground: <b class="ally">${match.mode.ground[match.player.team]}</b> – <b class="foe">${match.mode.ground[1 - match.player.team]}</b></p>` : ''}
       <div class="boards ${match.teamSize > 5 ? 'split' : ''}">${scoreboardHtml(match)}</div>
       <div class="rank"><b>+${gained} XP · Level ${b.level} ${esc(b.rank)}${b.level > a.level ? ' · LEVEL UP' : ''}</b>
         <div class="xpbar"><span style="width:${(b.into / b.need) * 100}%"></span></div><small>${lines.map(esc).join(' · ')}</small></div>
