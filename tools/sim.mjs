@@ -36,7 +36,7 @@ export function run(mapId, modeId, difficulty, seed, maxTime = 900, extra = {}) 
     for (const s of match.soldiers) {
       const p = s.pos;
       if (![p.x, p.y, p.z, s.yaw, s.pitch].every(Number.isFinite)) throw new Error('NaN state for soldier ' + s.id);
-      if (Math.abs(p.x) > match.map.halfW || Math.abs(p.z) > match.map.halfD || p.y < -0.5 || p.y > 12)
+      if (Math.abs(p.x) > match.map.halfW || Math.abs(p.z) > match.map.halfD || p.y < -0.5 || p.y > match.world.groundAt(p.x, p.z) + 12)
         throw new Error(`soldier ${s.id} left the map: ${p.x.toFixed(1)} ${p.y.toFixed(1)} ${p.z.toFixed(1)}`);
       if (s.alive) stats.travelled[s.id] += Math.min(1, Math.hypot(p.x - last[s.id].x, p.z - last[s.id].z));
       last[s.id] = { ...p };

@@ -3,6 +3,9 @@
 // the ground that is walked on.
 import { makeRng } from '../core/math.js';
 
+// Cells along the side of a block that rays can skip whole.
+const BLOCK = 8;
+
 export class Terrain {
   constructor(halfW, halfD, heights, cell = 1) {
     this.halfW = halfW;
@@ -12,8 +15,23 @@ export class Terrain {
     this.rows = Math.round((halfD * 2) / cell) + 1;
     this.heights = heights;
     this.max = heights.reduce((a, b) => Math.max(a, b), 0);
-    // How finely a ray feels for the ground, in metres.
-    this.stride = 0.4;
+    // The highest ground in each block of cells, so that a ray passing over the
+    // top of one can skip it.
+    this.blockCols = Math.ceil((this.cols - 1) / BLOCK);
+    this.blockRows = Math.ceil((this.rows - 1) / BLOCK);
+    this.peaks = new Float32Array(this.blockCols * this.blockRows).fill(-Infinity);
+    for (let iz = 0; iz < this.rows; iz++) {
+      for (let ix = 0; ix < this.cols; ix++) {
+        const h = this.at(ix, iz);
+        // Points on a seam belong to the blocks on both sides.
+        for (let r = Math.max(0, Math.ceil(iz / BLOCK) - 1); r <= Math.min(this.blockRows - 1, Math.floor(iz / BLOCK)); r++) {
+          for (let c = Math.max(0, Math.ceil(ix / BLOCK) - 1); c <= Math.min(this.blockCols - 1, Math.floor(ix / BLOCK)); c++) {
+            const k = r * this.blockCols + c;
+            if (h > this.peaks[k]) this.peaks[k] = h;
+          }
+        }
+      }
+    }
   }
 
   at(ix, iz) {
@@ -46,6 +64,18 @@ export class Terrain {
     return h + (this.at(ix, iz + 1) - h) * (1 - fx) + (this.at(ix + 1, iz) - h) * (1 - fz);
   }
 
+  // The lowest ground under a footprint centred on (x, z), felt for at least
+  // every metre so that a long box does not bridge a dip.
+  lowestUnder(x, z, w, d) {
+    const nx = Math.max(2, Math.ceil(w));
+    const nz = Math.max(2, Math.ceil(d));
+    let low = Infinity;
+    for (let i = 0; i <= nx; i++) {
+      for (let j = 0; j <= nz; j++) low = Math.min(low, this.heightAt(x + (i / nx - 0.5) * w, z + (j / nz - 0.5) * d));
+    }
+    return low;
+  }
+
   normalAt(x, z) {
     const [ix, iz, fx, fz] = this.locate(x, z);
     const low = fx + fz <= 1;
@@ -66,24 +96,63 @@ export class Terrain {
     } else if (dy > 0) {
       to = Math.min(to, (this.max - oy) / dy);
     }
-    const above = (t) => oy + dy * t - this.heightAt(ox + dx * t, oz + dz * t);
     if (from > to) return null;
-    if (above(from) < 0) return from;
-    for (let t = from; t < to;) {
-      const next = Math.min(to, t + this.stride);
-      if (above(next) < 0) {
-        let lo = t;
-        let hi = next;
-        for (let i = 0; i < 12; i++) {
-          const mid = (lo + hi) / 2;
-          if (above(mid) < 0) hi = mid;
-          else lo = mid;
-        }
-        return hi;
+    if (oy + dy * from < this.heightAt(ox + dx * from, oz + dz * from)) return from;
+    const u = (ox + this.halfW) / this.cell;
+    const v = (oz + this.halfD) / this.cell;
+    const du = dx / this.cell;
+    const dv = dz / this.cell;
+    const overU = BLOCK / Math.abs(du);
+    const overV = BLOCK / Math.abs(dv);
+    let c = Math.floor((u + du * from) / BLOCK);
+    let r = Math.floor((v + dv * from) / BLOCK);
+    let nextU = du ? ((c + (du > 0 ? 1 : 0)) * BLOCK - u) / du : Infinity;
+    let nextV = dv ? ((r + (dv > 0 ? 1 : 0)) * BLOCK - v) / dv : Infinity;
+    for (let t = from; ;) {
+      const end = Math.min(nextU, nextV, to);
+      const row = r < 0 ? 0 : r >= this.blockRows ? this.blockRows - 1 : r;
+      const col = c < 0 ? 0 : c >= this.blockCols ? this.blockCols - 1 : c;
+      if (oy + dy * (dy < 0 ? end : t) < this.peaks[row * this.blockCols + col]) {
+        const hit = this.descend(ox, oy, oz, dx, dy, dz, u, v, du, dv, t, end);
+        if (hit !== null) return hit;
       }
-      t = next;
+      if (end >= to) return null;
+      if (nextU < nextV) {
+        c += du > 0 ? 1 : -1;
+        nextU += overU;
+      } else {
+        r += dv > 0 ? 1 : -1;
+        nextV += overV;
+      }
+      t = end;
     }
-    return null;
+  }
+
+  // Follows the ray from edge to edge of the ground triangles. Between two edges
+  // both are straight lines, so this finds the exact crossing and no crest is
+  // thin enough to slip past.
+  descend(ox, oy, oz, dx, dy, dz, u, v, du, dv, from, to) {
+    const dw = du + dv;
+    const first = (p, d) => (d ? ((d > 0 ? Math.floor(p + d * from) + 1 : Math.ceil(p + d * from) - 1) - p) / d : Infinity);
+    let atU = first(u, du);
+    let atV = first(v, dv);
+    let atW = first(u + v, dw);
+    const overU = 1 / Math.abs(du);
+    const overV = 1 / Math.abs(dv);
+    const overW = 1 / Math.abs(dw);
+    let t = from;
+    let gap = oy + dy * t - this.heightAt(ox + dx * t, oz + dz * t);
+    for (;;) {
+      const next = Math.min(atU, atV, atW, to);
+      const left = oy + dy * next - this.heightAt(ox + dx * next, oz + dz * next);
+      if (left < 0) return gap <= 0 ? t : t + ((next - t) * gap) / (gap - left);
+      if (next >= to) return null;
+      if (atU <= next) atU += overU;
+      if (atV <= next) atV += overV;
+      if (atW <= next) atW += overW;
+      t = next;
+      gap = left;
+    }
   }
 }
 
@@ -148,4 +217,42 @@ export function limitSlopes(heights, cols, rows, rise) {
   pass(-1);
   pass(1);
   pass(-1);
+}
+
+// Lowers hills until every slope can be walked and every flat is level across
+// its whole circle. Limiting slopes alone would eat into the edge of a flat that
+// stands above its surroundings, and leave whatever is built on it in the air.
+// Flats are [x, z, radius] in metres, on a grid of 1 m cells.
+export function levelGround(heights, cols, rows, flats, rise, lowest = 0) {
+  limitSlopes(heights, cols, rows, rise);
+  const discs = flats.map(([x, z, r]) => {
+    const cells = [];
+    const cx = x + (cols - 1) / 2;
+    const cz = z + (rows - 1) / 2;
+    for (let iz = Math.max(0, Math.ceil(cz - r)); iz <= Math.min(rows - 1, cz + r); iz++) {
+      for (let ix = Math.max(0, Math.ceil(cx - r)); ix <= Math.min(cols - 1, cx + r); ix++) {
+        if (Math.hypot(ix - cx, iz - cz) <= r) cells.push(iz * cols + ix);
+      }
+    }
+    return cells;
+  });
+  // Settling one flat can lower the edge of another, but heights only ever
+  // drop, so this comes to rest within a few rounds.
+  for (let round = 0; round < 20; round++) {
+    let moved = false;
+    for (const cells of discs) {
+      let low = Infinity;
+      let high = -Infinity;
+      for (const i of cells) {
+        if (heights[i] < low) low = heights[i];
+        if (heights[i] > high) high = heights[i];
+      }
+      if (high - low < 1e-4) continue;
+      low = Math.max(low, lowest);
+      for (const i of cells) heights[i] = low;
+      moved = true;
+    }
+    if (!moved) return;
+    limitSlopes(heights, cols, rows, rise);
+  }
 }

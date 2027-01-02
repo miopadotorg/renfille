@@ -17,19 +17,29 @@ function snapshot(s) {
 export class Recorder {
   constructor() {
     this.frames = [];
+    this.held = [];
+    this.skip = false;
   }
 
   clear() {
     this.frames.length = 0;
+    this.held = [];
+    this.skip = false;
   }
 
   push(match, events) {
-    this.frames.push({
-      t: match.time,
-      s: match.soldiers.map(snapshot),
-      shots: events.filter((e) => e.type === 'shot'),
-    });
-    if (this.frames.length > KEEP) this.frames.shift();
+    let shots = events.filter((e) => e.type === 'shot');
+    // A crowd is remembered every other step, to spare the memory.
+    const thin = match.teamSize > 25;
+    this.skip = thin && !this.skip;
+    if (this.skip) {
+      this.held = shots;
+      return;
+    }
+    if (this.held?.length) shots = this.held.concat(shots);
+    this.held = [];
+    this.frames.push({ t: match.time, s: match.soldiers.map(snapshot), shots });
+    if (this.frames.length > (thin ? KEEP / 2 : KEEP)) this.frames.shift();
   }
 
   range(from, to) {

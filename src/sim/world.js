@@ -4,6 +4,9 @@
 const CELL = 4;
 // Past this many boxes a ray only tests the ones in the grid cells it crosses.
 const MANY = 220;
+// Marks the boxes a ray has already met. Counted across all worlds, because two
+// of them can be built from the same boxes.
+let stamps = 0;
 
 export class World {
   constructor(boxes, halfW, halfD, terrain = null) {
@@ -30,17 +33,14 @@ export class World {
   forOverlaps(x0, y0, z0, x1, y1, z1, fn) {
     const [c0, r0, c1, r1] = this.cellRange(x0, z0, x1, z1);
     const multi = c0 !== c1 || r0 !== r1;
-    const seen = multi ? new Set() : null;
     for (let r = r0; r <= r1; r++) {
       for (let c = c0; c <= c1; c++) {
         const cell = this.grid[r * this.cols + c];
         for (let i = 0; i < cell.length; i++) {
           const b = cell[i];
           if (b.x0 >= x1 || b.x1 <= x0 || b.y0 >= y1 || b.y1 <= y0 || b.z0 >= z1 || b.z1 <= z0) continue;
-          if (multi) {
-            if (seen.has(b)) continue;
-            seen.add(b);
-          }
+          // A box lying across several cells counts in the first of them only.
+          if (multi && ((c > c0 && b.x0 + this.halfW < (c - 1) * CELL) || (r > r0 && b.z0 + this.halfD < (r - 1) * CELL))) continue;
           if (fn(b)) return b;
         }
       }
@@ -49,7 +49,17 @@ export class World {
   }
 
   overlaps(x0, y0, z0, x1, y1, z1) {
-    return this.forOverlaps(x0, y0, z0, x1, y1, z1, () => true) !== null;
+    const [c0, r0, c1, r1] = this.cellRange(x0, z0, x1, z1);
+    for (let r = r0; r <= r1; r++) {
+      for (let c = c0; c <= c1; c++) {
+        const cell = this.grid[r * this.cols + c];
+        for (let i = 0; i < cell.length; i++) {
+          const b = cell[i];
+          if (b.x0 < x1 && b.x1 > x0 && b.y0 < y1 && b.y1 > y0 && b.z0 < z1 && b.z1 > z0) return true;
+        }
+      }
+    }
+    return false;
   }
 
   groundAt(x, z) {
@@ -71,7 +81,7 @@ export class World {
   // The boxes in the cells under a ray, nearest cells first, stopping once
   // nothing further on could be closer than `reach(t)` says.
   alongRay(ox, oz, dx, dz, maxDist, test) {
-    const stamp = (this.stamp = (this.stamp || 0) + 1);
+    const stamp = ++stamps;
     let c = Math.floor((ox + this.halfW) / CELL) + 1;
     let r = Math.floor((oz + this.halfD) / CELL) + 1;
     const stepC = dx > 0 ? 1 : -1;

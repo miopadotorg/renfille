@@ -9,36 +9,72 @@ export function tileMesh(mesh, size = 18, reach = 3, minTriangles = 3000) {
   const corners = index ? index.length : position.count;
   if (corners < minTriangles * 3) return [mesh];
 
-  const cells = new Map();
-  for (let i = 0; i < corners; i += 3) {
-    const a = index ? index[i] : i;
-    const b = index ? index[i + 1] : i + 1;
-    const c = index ? index[i + 2] : i + 2;
-    const x = (position.getX(a) + position.getX(b) + position.getX(c)) / 3;
-    const z = (position.getZ(a) + position.getZ(b) + position.getZ(c)) / 3;
+  // Sort the triangles by tile: find each one's tile, count them, then deal
+  // them out. Done on the bare arrays, as a big map has a million corners.
+  const p = position.array;
+  const across = reach * 2;
+  const tile = (v) => Math.max(0, Math.min(across - 1, Math.floor(v / (size * 3)) + reach));
+  const where = new Uint16Array(corners / 3);
+  const starts = new Uint32Array(across * across + 1);
+  for (let i = 0, t = 0; i < corners; i += 3, t++) {
+    const a = (index ? index[i] : i) * 3;
+    const b = (index ? index[i + 1] : i + 1) * 3;
+    const c = (index ? index[i + 2] : i + 2) * 3;
     // Scenery far beyond the arena shares the outermost tiles.
-    const key = `${Math.max(-reach, Math.min(reach - 1, Math.floor(x / size)))},${Math.max(-reach, Math.min(reach - 1, Math.floor(z / size)))}`;
-    let list = cells.get(key);
-    if (!list) cells.set(key, (list = []));
-    list.push(a, b, c);
+    const k = tile(p[a + 2] + p[b + 2] + p[c + 2]) * across + tile(p[a] + p[b] + p[c]);
+    where[t] = k;
+    starts[k + 1] += 3;
   }
-  if (cells.size < 2) return [mesh];
+  let used = 0;
+  for (let k = 0; k < starts.length - 1; k++) {
+    if (starts[k + 1]) used++;
+    starts[k + 1] += starts[k];
+  }
+  if (used < 2) return [mesh];
+  const list = new Uint32Array(corners);
+  const next = starts.slice();
+  for (let i = 0, t = 0; i < corners; i += 3, t++) {
+    const at = next[where[t]];
+    next[where[t]] = at + 3;
+    list[at] = index ? index[i] : i;
+    list[at + 1] = index ? index[i + 1] : i + 1;
+    list[at + 2] = index ? index[i + 2] : i + 2;
+  }
 
-  const point = new THREE.Vector3();
-  return [...cells.values()].map((list) => {
+  const out = [];
+  for (let k = 0; k < starts.length - 1; k++) {
+    if (starts[k] === starts[k + 1]) continue;
     const part = new THREE.BufferGeometry();
     for (const [name, attribute] of Object.entries(geo.attributes)) part.setAttribute(name, attribute);
-    part.setIndex(new THREE.BufferAttribute(new Uint32Array(list), 1));
+    const mine = list.subarray(starts[k], starts[k + 1]);
+    part.setIndex(new THREE.BufferAttribute(mine, 1));
     // The default bounds would take in every shared vertex, so set them here.
-    part.boundingBox = new THREE.Box3();
-    for (const i of list) part.boundingBox.expandByPoint(point.fromBufferAttribute(position, i));
+    part.boundingBox = boundsOf(p, mine);
     part.boundingSphere = part.boundingBox.getBoundingSphere(new THREE.Sphere());
-    const out = new THREE.Mesh(part, mesh.material);
-    out.castShadow = mesh.castShadow;
-    out.receiveShadow = mesh.receiveShadow;
-    out.renderOrder = mesh.renderOrder;
-    return out;
-  });
+    const piece = new THREE.Mesh(part, mesh.material);
+    piece.castShadow = mesh.castShadow;
+    piece.receiveShadow = mesh.receiveShadow;
+    piece.renderOrder = mesh.renderOrder;
+    out.push(piece);
+  }
+  return out;
+}
+
+function boundsOf(p, corners) {
+  let [x0, y0, z0, x1, y1, z1] = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < corners.length; i++) {
+    const a = corners[i] * 3;
+    const x = p[a];
+    const y = p[a + 1];
+    const z = p[a + 2];
+    if (x < x0) x0 = x;
+    if (x > x1) x1 = x;
+    if (y < y0) y0 = y;
+    if (y > y1) y1 = y;
+    if (z < z0) z0 = z;
+    if (z > z1) z1 = z;
+  }
+  return new THREE.Box3(new THREE.Vector3(x0, y0, z0), new THREE.Vector3(x1, y1, z1));
 }
 
 // Tiles the static meshes directly under a group.

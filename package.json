@@ -1,7 +1,7 @@
 {
   "name": "renfille",
   "version": "1.0.0",
-  "description": "A browser first-person shooter against bots, from 1 v 1 to 50 v 50, with a zone war for the map.",
+  "description": "A browser first-person shooter against bots, from 1 v 1 to 125 v 125, with a zone war for the map.",
   "scripts": {
     "build": "node tools/build.mjs",
     "test": "node --test tests/*.test.js",

@@ -601,7 +601,7 @@ class Game {
 
   startReplay({ killer, victim, at, from, to, speed, title, weapon }) {
     const frames = this.recorder.range(from, to);
-    if (frames.length < 20 || !killer) return;
+    if (frames.length < 10 || !killer) return;
     this.endReplay();
     if (this.hud.mapOpen) this.closeMap();
     this.replay = new Replay(frames, { soldiers: this.match.soldiers, killer: killer.id, speed, title });
@@ -1136,7 +1136,7 @@ class Game {
     const draw = model.seenT > 0 || d < 11;
     const pixels = (1.8 * perMetre) / d;
     // A few pixels tall: one of the shared blocky figures does.
-    const tiny = draw && pixels < 40;
+    const tiny = draw && (pixels < 40 || d > this.fullRange);
     if (tiny) this.crowds[s.team].add(p, s.yaw, s.height);
     if (draw && !tiny && !model.root.parent) this.scene.add(model.root);
     else if ((!draw || tiny) && model.root.parent) this.scene.remove(model.root);
@@ -1161,6 +1161,20 @@ class Game {
     return corpse;
   }
 
+  // How near a soldier must be to get the full model. A crowd gets a budget of
+  // them, which the nearest take.
+  detailRange() {
+    const budget = { low: 14, medium: 22, high: 32, ultra: 44 }[this.quality()];
+    const soldiers = this.match.soldiers;
+    if (soldiers.length <= budget) return Infinity;
+    const eye = this.sight.eye;
+    const near = [];
+    for (const s of soldiers) if (s.alive && s !== this.viewer) near.push((s.pos.x - eye.x) ** 2 + (s.pos.z - eye.z) ** 2);
+    if (near.length <= budget) return Infinity;
+    near.sort((a, b) => a - b);
+    return Math.max(12, Math.sqrt(near[budget]));
+  }
+
   updateModels(dt, alpha) {
     const m = this.match;
     this.updateSelf(dt, alpha);
@@ -1169,6 +1183,7 @@ class Game {
     const perMetre = this.renderer.domElement.height / (2 * Math.tan((this.camera.fov * Math.PI) / 360));
     this.closeUp = 0;
     for (const crowd of this.crowds) crowd.clear();
+    this.fullRange = this.detailRange();
     if (this.replay) {
       const rate = dt * this.replay.speed;
       for (const g of this.replay.ghosts) {
@@ -1191,7 +1206,12 @@ class Game {
       model.root.visible = s.alive && s !== this.viewer;
       if (!s.alive) continue;
       const q = this.prevPos[i];
-      model.update(s, { x: lerp(q.x, s.pos.x, alpha), y: lerp(q.y, s.pos.y, alpha), z: lerp(q.z, s.pos.z, alpha) }, dt);
+      const at = { x: lerp(q.x, s.pos.x, alpha), y: lerp(q.y, s.pos.y, alpha), z: lerp(q.z, s.pos.z, alpha) };
+      // In a crowd, someone who is not being drawn in full needs no animating.
+      if (m.teamSize > 25 && !model.root.parent) {
+        model.root.position.set(at.x, at.y, at.z);
+        model.root.rotation.y = s.yaw;
+      } else model.update(s, at, dt);
       if (model.root.visible) this.cull(model, s, dt, perMetre);
     }
     this.corpses = this.corpses.filter((c) => {

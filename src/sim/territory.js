@@ -38,7 +38,7 @@ export class Territory {
     this.standing = new Uint8Array(size);
     this.stood = [];
     this.held = [0, 0];
-    this.radius = clamp(map.halfW * 0.24, 6, 16);
+    this.radius = clamp(map.halfW * 0.24, 6, 24);
     this.battles = [];
     this.nextId = 1;
     this.tickT = 0;

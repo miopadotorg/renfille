@@ -2,6 +2,7 @@
 // It has no DOM or rendering code so it can run headless in tests.
 import { makeRng, dist3, dist2D, wrapAngle, dirFromAngles } from '../core/math.js';
 import { MAPS, SEEDED } from './maps/index.js';
+import { checkedLevel } from './maps/generate.js';
 import { World } from './world.js';
 import { NavGrid } from './nav.js';
 import { Soldier, emptyCmd } from './soldier.js';
@@ -18,22 +19,23 @@ export const STREAKS = [
 
 // Soldiers a side: the usual limit, and the most any map takes.
 export const MAX_TEAM = 10;
-export const BIG_TEAM = 50;
+export const BIG_TEAM = 125;
 const ALLY_NAMES = ['Rook', 'Sable', 'Juno', 'Wren', 'Dakota', 'Nilam', 'Kestrel', 'Tala', 'Mosi', 'Arjun', 'Ira', 'Piper', 'Bayu', 'Ciro', 'Dune', 'Ember', 'Fajar', 'Galen', 'Hana', 'Ines', 'Jarek', 'Kito', 'Lumi', 'Mara', 'Nadi', 'Orin', 'Putri', 'Quill', 'Ravi', 'Sari', 'Teo', 'Umi', 'Vida', 'Wira', 'Xan', 'Yara', 'Zeno', 'Asa', 'Bodhi', 'Cleo', 'Dario', 'Elan', 'Faro', 'Gita', 'Hollis', 'Indra', 'Jude', 'Kaia', 'Lio', 'Miro', 'Nyla', 'Oto'];
-const ENEMY_NAMES = ['Flint', 'Marrow', 'Vex', 'Hollow', 'Grit', 'Cinder', 'Shard', 'Brack', 'Nox', 'Talon', 'Ruin', 'Mire', 'Ash', 'Bane', 'Crag', 'Dirge', 'Echo', 'Fang', 'Gaunt', 'Husk', 'Iron', 'Jackal', 'Knell', 'Lurch', 'Murk', 'Nettle', 'Omen', 'Pyre', 'Quarry', 'Rust', 'Scorn', 'Thorn', 'Umber', 'Vile', 'Wraith', 'Yoke', 'Zinc', 'Adder', 'Blight', 'Coil', 'Dross', 'Ember', 'Frost', 'Gloom', 'Havoc', 'Ichor', 'Jinx', 'Kite', 'Lash', 'Maul', 'Null', 'Onyx'];
+const ENEMY_NAMES = ['Flint', 'Marrow', 'Vex', 'Hollow', 'Grit', 'Cinder', 'Shard', 'Brack', 'Nox', 'Talon', 'Ruin', 'Mire', 'Ash', 'Bane', 'Crag', 'Dirge', 'Echo', 'Fang', 'Gaunt', 'Husk', 'Iron', 'Jackal', 'Knell', 'Lurch', 'Murk', 'Nettle', 'Omen', 'Pyre', 'Quarry', 'Rust', 'Scorn', 'Thorn', 'Umber', 'Vile', 'Wraith', 'Yoke', 'Zinc', 'Adder', 'Blight', 'Coil', 'Dross', 'Cobalt', 'Frost', 'Gloom', 'Havoc', 'Ichor', 'Jinx', 'Kite', 'Lash', 'Maul', 'Null', 'Onyx'];
 const RESPAWN = 3.8;
 const DROP_LIFE = 20;
+// Hundreds of soldiers would carpet the ground with guns; the oldest go first.
+const DROP_LIMIT = 24;
 
 const levelCache = new Map();
 export function loadLevel(mapId, mapSeed) {
   const key = SEEDED.has(mapId) ? `${mapId}:${mapSeed}` : mapId;
   if (!levelCache.has(key)) {
     const map = (MAPS[mapId] || MAPS.foundry)(mapSeed);
-    const world = new World(map.boxes, map.halfW, map.halfD, map.terrain);
+    const world = checkedLevel(map)?.world || new World(map.boxes, map.halfW, map.halfD, map.terrain);
     // Only a few generated arenas are worth keeping around.
     if (levelCache.size > 8) levelCache.delete(levelCache.keys().next().value);
-    const nav = new NavGrid(world, map.navCell);
-    if (map.terrain && map.stride) map.terrain.stride = map.stride;
+    const nav = checkedLevel(map)?.nav || new NavGrid(world, map.navCell);
     if (map.settle) settleOnNav(map, nav);
     fillSpawns(map, world, nav);
     levelCache.set(key, { map, world, nav });
@@ -59,6 +61,7 @@ function settleOnNav(map, nav) {
 // close to the ones the map chose.
 function fillSpawns(map, world, nav) {
   for (const list of map.spawns) {
+    if (list.length >= (map.maxTeam || MAX_TEAM)) continue;
     const cx = list.reduce((a, p) => a + p.x, 0) / list.length;
     const cz = list.reduce((a, p) => a + p.z, 0) / list.length;
     const spots = nav.nodes
@@ -147,9 +150,18 @@ export class Match {
     this.winner = -1;
     this.firstBlood = false;
 
+    // Past the end of the list the names come round again, numbered.
     const pickNames = (list) => {
-      const pool = [...list];
-      return () => pool.splice(this.rng.int(pool.length), 1)[0];
+      let pool = [];
+      let turn = 0;
+      return () => {
+        if (!pool.length) {
+          pool = [...list];
+          turn++;
+        }
+        const name = pool.splice(this.rng.int(pool.length), 1)[0];
+        return turn > 1 ? `${name} ${turn}` : name;
+      };
     };
     const ally = pickNames(ALLY_NAMES);
     const foe = pickNames(ENEMY_NAMES);
@@ -158,6 +170,8 @@ export class Match {
     this.teamSize = Math.max(1, Math.min(most, size));
     // Big fights share out the costly thinking.
     this.crowded = this.teamSize > 12;
+    this.thinned = this.teamSize > 25;
+    this.ticks = 0;
     this.pathBudget = 0;
     for (let i = 0; i < this.teamSize * 2; i++) {
       const team = i < this.teamSize ? 0 : 1;
@@ -239,13 +253,14 @@ export class Match {
       if (this.freeze <= 0) this.events.push({ type: 'go' });
     }
     const firstEvent = this.events.length;
+    this.ticks++;
     // Paths that may be searched this tick on a big map.
-    this.pathBudget = 3;
+    this.pathBudget = this.thinned ? 2 : 3;
 
     for (const s of this.soldiers) {
       if (!s.alive) continue;
       let cmd;
-      if (s.isBot) cmd = s.brain.think(dt);
+      if (s.isBot) cmd = this.thinned ? s.brain.pace(dt) : s.brain.think(dt);
       else cmd = playerCmd || emptyCmd();
       if (!live) cmd = { ...emptyCmd(), yaw: cmd.yaw, pitch: cmd.pitch, slot: cmd.slot };
       s.move(this.world, cmd, dt, this.events, this.time);
@@ -304,7 +319,9 @@ export class Match {
       for (const o of this.soldiers) if (o !== s && o.alive && dist2D(p, o.pos) < 1.2) return -100;
       return Math.min(nearest, cap) - (seen ? 40 : 0) + this.rng() * (cap > 30 ? 14 : 4);
     };
-    const best = (list) => list.map((p) => ({ p, v: rate(p) })).sort((a, b) => b.v - a.v)[0];
+    // A long list of points is sampled: rating them all is costly in a crowd.
+    const some = (list) => (list.length <= 32 ? list : Array.from({ length: 28 }, () => list[this.rng.int(list.length)]));
+    const best = (list) => some(list).map((p) => ({ p, v: rate(p) })).sort((a, b) => b.v - a.v)[0];
     // Large maps also let you come back in nearer the fighting.
     let choice = best(this.map.rally ? [...this.map.spawns[s.team], ...this.map.rally[s.team]] : this.map.spawns[s.team]);
     if (choice.v < 8) {
@@ -507,6 +524,7 @@ export class Match {
       id: this.nextId++, x: s.pos.x, y: s.pos.y, z: s.pos.z, t: 0,
       weapon: w.def.id, attach: w.def.attach, mag: w.mag, reserve: Math.min(w.reserve, w.def.mag * 2),
     });
+    if (this.drops.length > DROP_LIMIT) this.drops.shift();
   }
 
   // The nearest dropped weapon within reach, or null.

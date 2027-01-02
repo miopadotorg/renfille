@@ -2,7 +2,6 @@
 // the arena, and the boulders. All of it shares one material that lays the flat
 // ground texture on level faces and rock on steep ones, mapped from world space.
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { makeNoise } from '../sim/terrain.js';
 import { material } from './textures.js';
 import { SURFACES } from './assetlist.js';
@@ -61,7 +60,8 @@ export function landscapeGeometry(map) {
       pos[p++] = z;
     }
   }
-  const index = [];
+  const index = new Uint32Array((xs.length - 1) * (zs.length - 1) * 6);
+  let used = 0;
   const w = xs.length;
   for (let iz = 0; iz < zs.length - 1; iz++) {
     for (let ix = 0; ix < w - 1; ix++) {
@@ -72,76 +72,138 @@ export function landscapeGeometry(map) {
       }
       const a = iz * w + ix;
       // Split along the same diagonal as the collision triangles.
-      index.push(a, a + w, a + 1, a + 1, a + w, a + w + 1);
+      index[used++] = a;
+      index[used++] = a + w;
+      index[used++] = a + 1;
+      index[used++] = a + 1;
+      index[used++] = a + w;
+      index[used++] = a + w + 1;
     }
   }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  geo.setIndex(index);
-  geo.computeVertexNormals();
+  geo.setIndex(new THREE.BufferAttribute(index.slice(0, used), 1));
+  smoothNormals(geo);
   return geo;
 }
 
-// A boulder filling its collision box: a rounded block, broken up by noise.
-export function rockGeometry(b, noise, segments = 22) {
-  const geo = new THREE.BoxGeometry(2, 2, 2, segments, segments, segments);
-  geo.deleteAttribute('uv');
-  geo.deleteAttribute('normal');
-  const pos = geo.attributes.position;
-  const cx = (b.x0 + b.x1) / 2;
-  const cy = (b.y0 + b.y1) / 2;
-  const cz = (b.z0 + b.z1) / 2;
-  const hx = (b.x1 - b.x0) / 2;
-  const hy = (b.y1 - b.y0) / 2;
-  const hz = (b.z1 - b.z0) / 2;
-  const v = new THREE.Vector3();
-  for (let i = 0; i < pos.count; i++) {
-    v.fromBufferAttribute(pos, i);
-    const round = (v.x ** 4 + v.y ** 4 + v.z ** 4) ** -0.25;
-    v.multiplyScalar(round);
-    // Sampled in world space, so no two boulders match.
-    const wx = cx + v.x * hx;
-    const wy = cy + v.y * hy;
-    const wz = cz + v.z * hz;
-    const lumps = noise(wx * 1.1 + wy * 0.7, wz * 1.1 - wy * 0.6, 4) - 0.5;
-    const grain = noise(wx * 4.3 - wy * 2.9, wz * 4.3 + wy * 3.1, 2) - 0.5;
-    const s = 1.04 + lumps * 0.34 + grain * 0.07;
-    pos.setXYZ(i, cx + v.x * hx * s, cy + v.y * hy * s, cz + v.z * hz * s);
-  }
-  geo.clearGroups();
-  // Welding the six faces gives smooth normals across their seams.
-  const welded = weld(geo);
-  welded.computeVertexNormals();
-  return welded;
-}
-
-function weld(geo) {
-  const pos = geo.attributes.position;
-  const seen = new Map();
-  const out = [];
-  const remap = new Uint32Array(pos.count);
-  for (let i = 0; i < pos.count; i++) {
-    const key = `${Math.round(pos.getX(i) * 500)},${Math.round(pos.getY(i) * 500)},${Math.round(pos.getZ(i) * 500)}`;
-    if (!seen.has(key)) {
-      seen.set(key, out.length / 3);
-      out.push(pos.getX(i), pos.getY(i), pos.getZ(i));
+// A cube rounded into a ball, with the six faces welded along their seams so that
+// its normals are smooth across them. Every boulder is a copy of this.
+const blocks = new Map();
+function roundedBlock(segments) {
+  if (blocks.has(segments)) return blocks.get(segments);
+  const n = segments;
+  const points = [];
+  const ids = new Map();
+  const index = [];
+  // Counted in whole steps, so points shared by two faces match exactly.
+  const point = (p) => {
+    const key = (p[0] * (n + 1) + p[1]) * (n + 1) + p[2];
+    let id = ids.get(key);
+    if (id === undefined) {
+      id = points.length / 3;
+      ids.set(key, id);
+      const [x, y, z] = p.map((v) => (v / n) * 2 - 1);
+      const round = (x ** 4 + y ** 4 + z ** 4) ** -0.25;
+      points.push(x * round, y * round, z * round);
     }
-    remap[i] = seen.get(key);
+    return id;
+  };
+  for (let axis = 0; axis < 3; axis++) {
+    for (const end of [0, n]) {
+      const at = (i, j) => {
+        const p = [0, 0, 0];
+        p[axis] = end;
+        p[(axis + 1) % 3] = i;
+        p[(axis + 2) % 3] = j;
+        return point(p);
+      };
+      for (let i = 0; i < n; i++) {
+        for (let j = 0; j < n; j++) {
+          const [a, b, c, d] = [at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)];
+          if (end) index.push(a, b, c, a, c, d);
+          else index.push(a, c, b, a, d, c);
+        }
+      }
+    }
   }
-  const result = new THREE.BufferGeometry();
-  result.setAttribute('position', new THREE.Float32BufferAttribute(out, 3));
-  result.setIndex(Array.from(geo.index.array, (i) => remap[i]));
-  geo.dispose();
-  return result;
+  const block = { points: new Float32Array(points), index: new Uint32Array(index) };
+  blocks.set(segments, block);
+  return block;
 }
 
-export function mergedRocks(boxes, seed, segments) {
+// The boulders, each filling its collision box and broken up by noise, as one
+// mesh.
+export function mergedRocks(boxes, seed, segments = 22) {
   if (!boxes.length) return null;
   const noise = makeNoise(seed * 13 + 1);
-  const list = boxes.map((b) => rockGeometry(b, noise, segments));
-  const merged = mergeGeometries(list, false);
-  list.forEach((g) => g.dispose());
-  return merged;
+  const { points, index } = roundedBlock(segments);
+  const pos = new Float32Array(points.length * boxes.length);
+  const faces = new Uint32Array(index.length * boxes.length);
+  let p = 0;
+  let f = 0;
+  for (const b of boxes) {
+    const first = p / 3;
+    for (let i = 0; i < index.length; i++) faces[f++] = index[i] + first;
+    const cx = (b.x0 + b.x1) / 2;
+    const cy = (b.y0 + b.y1) / 2;
+    const cz = (b.z0 + b.z1) / 2;
+    const hx = (b.x1 - b.x0) / 2;
+    const hy = (b.y1 - b.y0) / 2;
+    const hz = (b.z1 - b.z0) / 2;
+    for (let i = 0; i < points.length; i += 3) {
+      const ox = points[i] * hx;
+      const oy = points[i + 1] * hy;
+      const oz = points[i + 2] * hz;
+      // Sampled in world space, so no two boulders match.
+      const wx = cx + ox;
+      const wy = cy + oy;
+      const wz = cz + oz;
+      const lumps = noise(wx * 1.1 + wy * 0.7, wz * 1.1 - wy * 0.6, 4) - 0.5;
+      const grain = noise(wx * 4.3 - wy * 2.9, wz * 4.3 + wy * 3.1, 2) - 0.5;
+      const s = 1.04 + lumps * 0.34 + grain * 0.07;
+      pos[p++] = cx + ox * s;
+      pos[p++] = cy + oy * s;
+      pos[p++] = cz + oz * s;
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  geo.setIndex(new THREE.BufferAttribute(faces, 1));
+  smoothNormals(geo);
+  return geo;
+}
+
+// Vertex normals averaged over the faces round each point, like the ones
+// three.js works out, but straight from the arrays.
+function smoothNormals(geo) {
+  const p = geo.attributes.position.array;
+  const index = geo.index.array;
+  const n = new Float32Array(p.length);
+  for (let i = 0; i < index.length; i += 3) {
+    const a = index[i] * 3;
+    const b = index[i + 1] * 3;
+    const c = index[i + 2] * 3;
+    const ux = p[c] - p[b];
+    const uy = p[c + 1] - p[b + 1];
+    const uz = p[c + 2] - p[b + 2];
+    const vx = p[a] - p[b];
+    const vy = p[a + 1] - p[b + 1];
+    const vz = p[a + 2] - p[b + 2];
+    const x = uy * vz - uz * vy;
+    const y = uz * vx - ux * vz;
+    const z = ux * vy - uy * vx;
+    n[a] += x; n[a + 1] += y; n[a + 2] += z;
+    n[b] += x; n[b + 1] += y; n[b + 2] += z;
+    n[c] += x; n[c + 1] += y; n[c + 2] += z;
+  }
+  for (let i = 0; i < n.length; i += 3) {
+    const l = Math.sqrt(n[i] * n[i] + n[i + 1] * n[i + 1] + n[i + 2] * n[i + 2]) || 1;
+    n[i] /= l;
+    n[i + 1] /= l;
+    n[i + 2] /= l;
+  }
+  geo.setAttribute('normal', new THREE.BufferAttribute(n, 3));
 }
 
 // The two-texture ground material, built from the same surfaces as the level.

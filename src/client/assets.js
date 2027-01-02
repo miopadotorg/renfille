@@ -121,6 +121,8 @@ export class AssetStore {
   apply(map, tier) {
     const wanted = new Set(map ? materialsOf(map) : []);
     for (const name of Object.keys(SURFACES)) {
+      // Nothing to put on or take off: do not paint it just to find that out.
+      if (!wanted.has(name) && !this.plain.has(name)) continue;
       const entry = material(name);
       const { mat } = entry;
       const original = this.plain.get(name);

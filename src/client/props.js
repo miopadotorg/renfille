@@ -8,22 +8,63 @@ const V = (x, y, z) => new THREE.Vector3(x, y, z);
 // The same darkening towards the floor that the plain level boxes have.
 const shade = (y, up) => (up ? 1 : y < 0.05 ? 0.58 : Math.min(1, 0.86 + y * 0.06));
 
+// Where shapes are put together before they are copied out at the right size. One
+// is built at a time, so they can all share it.
+let room = 0;
+let pos;
+let nor;
+let uvs;
+let col;
+function grow(vertices) {
+  if (vertices <= room) return;
+  room = Math.max(vertices, room * 2, 4096);
+  const bigger = (old, size) => {
+    const next = new Float32Array(room * size);
+    if (old) next.set(old);
+    return next;
+  };
+  pos = bigger(pos, 3);
+  nor = bigger(nor, 3);
+  uvs = bigger(uvs, 2);
+  col = bigger(col, 3);
+}
+
 // Collects triangles with flat normals, texture coordinates and shading.
 class Builder {
-  pos = [];
-  nor = [];
-  uv = [];
-  col = [];
+  count = 0;
+
+  point(x, y, z, nx, ny, nz, u, v, tint) {
+    const i = this.count++;
+    const a = i * 3;
+    pos[a] = x;
+    pos[a + 1] = y;
+    pos[a + 2] = z;
+    nor[a] = nx;
+    nor[a + 1] = ny;
+    nor[a + 2] = nz;
+    uvs[i * 2] = u;
+    uvs[i * 2 + 1] = v;
+    col[a] = col[a + 1] = col[a + 2] = shade(y, ny > 0.9) * tint;
+  }
 
   tri(a, b, c, ua, ub, uc, tint = 1) {
-    const n = V().subVectors(b, a).cross(V().subVectors(c, a)).normalize();
-    for (const [p, t] of [[a, ua], [b, ub], [c, uc]]) {
-      this.pos.push(p.x, p.y, p.z);
-      this.nor.push(n.x, n.y, n.z);
-      this.uv.push(t[0], t[1]);
-      const s = shade(p.y, n.y > 0.9) * tint;
-      this.col.push(s, s, s);
-    }
+    const ux = b.x - a.x;
+    const uy = b.y - a.y;
+    const uz = b.z - a.z;
+    const vx = c.x - a.x;
+    const vy = c.y - a.y;
+    const vz = c.z - a.z;
+    let nx = uy * vz - uz * vy;
+    let ny = uz * vx - ux * vz;
+    let nz = ux * vy - uy * vx;
+    const l = Math.sqrt(nx * nx + ny * ny + nz * nz) || 1;
+    nx /= l;
+    ny /= l;
+    nz /= l;
+    grow(this.count + 3);
+    this.point(a.x, a.y, a.z, nx, ny, nz, ua[0], ua[1], tint);
+    this.point(b.x, b.y, b.z, nx, ny, nz, ub[0], ub[1], tint);
+    this.point(c.x, c.y, c.z, nx, ny, nz, uc[0], uc[1], tint);
   }
 
   // Corners run counter-clockwise seen from outside.
@@ -52,23 +93,24 @@ class Builder {
 
   add(geometry, tint = 1) {
     const g = geometry.index ? geometry.toNonIndexed() : geometry;
-    const { position, normal, uv } = g.attributes;
-    for (let i = 0; i < position.count; i++) {
-      this.pos.push(position.getX(i), position.getY(i), position.getZ(i));
-      this.nor.push(normal.getX(i), normal.getY(i), normal.getZ(i));
-      this.uv.push(uv.getX(i), uv.getY(i));
-      const s = shade(position.getY(i), normal.getY(i) > 0.9) * tint;
-      this.col.push(s, s, s);
+    const p = g.attributes.position.array;
+    const n = g.attributes.normal.array;
+    const t = g.attributes.uv.array;
+    const { count } = g.attributes.position;
+    grow(this.count + count);
+    for (let i = 0; i < count; i++) {
+      const a = i * 3;
+      this.point(p[a], p[a + 1], p[a + 2], n[a], n[a + 1], n[a + 2], t[i * 2], t[i * 2 + 1], tint);
     }
     geometry.dispose();
   }
 
   build() {
     const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3));
-    g.setAttribute('normal', new THREE.Float32BufferAttribute(this.nor, 3));
-    g.setAttribute('uv', new THREE.Float32BufferAttribute(this.uv, 2));
-    g.setAttribute('color', new THREE.Float32BufferAttribute(this.col, 3));
+    g.setAttribute('position', new THREE.BufferAttribute(pos.slice(0, this.count * 3), 3));
+    g.setAttribute('normal', new THREE.BufferAttribute(nor.slice(0, this.count * 3), 3));
+    g.setAttribute('uv', new THREE.BufferAttribute(uvs.slice(0, this.count * 2), 2));
+    g.setAttribute('color', new THREE.BufferAttribute(col.slice(0, this.count * 3), 3));
     return g;
   }
 }
@@ -286,6 +328,31 @@ function tank(b, scale) {
   return out.build();
 }
 
+// A copy of a shape that looks the same wherever it stands. One is made for each
+// size, and stretched by a few per cent where a slope makes the box taller.
+function copied(name, b, scale, make) {
+  const w = b.x1 - b.x0;
+  const h = b.y1 - b.y0;
+  const d = b.z1 - b.z0;
+  const tall = Math.abs(h * 20 - Math.round(h * 20)) < 1e-6 ? h : Math.round(h / 0.3) * 0.3;
+  // The darkening near the floor fades out a couple of metres up.
+  const lift = b.y0 < 0.05 ? 0 : Math.min(2.4, Math.ceil(b.y0 / 0.8) * 0.8);
+  const shape = cached(`${name}${[w, tall, d, lift, scale].map((v) => v.toFixed(2))}`, () => make({
+    x0: -w / 2, x1: w / 2, y0: lift, y1: lift + tall, z0: -d / 2, z1: d / 2,
+  }, scale));
+  const g = shape.clone();
+  const p = g.attributes.position.array;
+  const x = (b.x0 + b.x1) / 2;
+  const z = (b.z0 + b.z1) / 2;
+  const stretch = h / tall;
+  for (let i = 0; i < p.length; i += 3) {
+    p[i] += x;
+    p[i + 1] = b.y0 + (p[i + 1] - lift) * stretch;
+    p[i + 2] += z;
+  }
+  return g;
+}
+
 // The detailed shape for a level box, or null if it is just a box.
 export function propGeometry(b, info) {
   const w = b.x1 - b.x0;
@@ -293,11 +360,11 @@ export function propGeometry(b, info) {
   const d = b.z1 - b.z0;
   if (b.shape === 'cylinder') {
     if (b.mat === 'tank') return tank(b, info.scale);
-    if (b.mat === 'barrel') return barrel(b, info.scale);
+    if (b.mat === 'barrel') return copied('barrel', b, info.scale, barrel);
     if (b.mat === 'clay' && w < 1.2) return pot(b, info.scale);
     return null;
   }
-  if (b.mat.startsWith('container')) return container(b, info.scale);
+  if (b.mat.startsWith('container')) return copied('container', b, info.scale, container);
   if ((b.mat === 'wood' || b.mat === 'crateMetal') && info.fit) {
     const cubic = Math.min(w, h, d) > 0.6 && Math.max(w, h, d) < 1.7 && Math.max(w, h, d) / Math.min(w, h, d) < 1.4;
     return cubic ? crate(b) : null;

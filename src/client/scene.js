@@ -11,7 +11,9 @@ import { mergeByMaterial } from './merge.js';
 import { propGeometry, boughs, frond } from './props.js';
 import { environmentFrom, lightCone } from './atmosphere.js';
 
-// A box with world-space UVs and darker vertices near the floor.
+// A box with world-space UVs and darker vertices near the floor, unindexed.
+const FIT = [[0, 0], [1, 0], [1, 1], [0, 1]];
+const CORNERS = [0, 1, 2, 0, 2, 3];
 function boxGeometry(b, scale, fit) {
   const { x0, y0, z0, x1, y1, z1 } = b;
   const faces = [
@@ -19,35 +21,34 @@ function boxGeometry(b, scale, fit) {
     [[1, 0, 0], [[x1, y0, z1], [x1, y0, z0], [x1, y1, z0], [x1, y1, z1]], 2, 1],
     [[-1, 0, 0], [[x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0]], 2, 1],
     [[0, 1, 0], [[x0, y1, z1], [x1, y1, z1], [x1, y1, z0], [x0, y1, z0]], 0, 2],
-    [[0, -1, 0], [[x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1]], 0, 2],
     [[0, 0, 1], [[x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]], 0, 1],
     [[0, 0, -1], [[x1, y0, z0], [x0, y0, z0], [x0, y1, z0], [x1, y1, z0]], 0, 1],
   ];
-  const pos = [];
-  const nor = [];
-  const uv = [];
-  const col = [];
-  const idx = [];
-  const fitUv = [[0, 0], [1, 0], [1, 1], [0, 1]];
+  // Nobody sees the underside of something standing on the floor.
+  if (y0 >= 0.02) faces.push([[0, -1, 0], [[x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1]], 0, 2]);
+  const count = faces.length * 6;
+  const pos = new Float32Array(count * 3);
+  const nor = new Float32Array(count * 3);
+  const uv = new Float32Array(count * 2);
+  const col = new Float32Array(count * 3);
+  let v = 0;
   for (const [n, corners, ua, va] of faces) {
-    if (n[1] === -1 && y0 < 0.02) continue;
-    const base = pos.length / 3;
-    corners.forEach((c, i) => {
-      pos.push(...c);
-      nor.push(...n);
-      if (fit) uv.push(...fitUv[i]);
-      else uv.push(c[ua] / scale, c[va] / scale);
+    for (const i of CORNERS) {
+      const c = corners[i];
+      pos.set(c, v * 3);
+      nor.set(n, v * 3);
+      uv[v * 2] = fit ? FIT[i][0] : c[ua] / scale;
+      uv[v * 2 + 1] = fit ? FIT[i][1] : c[va] / scale;
       const ao = n[1] === 1 ? 1 : c[1] < 0.05 ? 0.58 : Math.min(1, 0.86 + c[1] * 0.06);
-      col.push(ao, ao, ao);
-    });
-    idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+      col[v * 3] = col[v * 3 + 1] = col[v * 3 + 2] = ao;
+      v++;
+    }
   }
   const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
-  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-  g.setIndex(idx);
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+  g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
   return g;
 }
 
@@ -96,6 +97,10 @@ function mesh(geo, mat, x, y, z, parent, cast = true) {
 
 const box = (w, h, d) => new THREE.BoxGeometry(w, h, d);
 const cyl = (r1, r2, h, n = 10) => new THREE.CylinderGeometry(r1, r2, h, n);
+
+// One trunk does for every tree, stretched to its height.
+let trunkShape = null;
+const stem = () => (trunkShape ||= cyl(0.1, 0.27, 1, 8));
 
 const DECOR = {
   neon(d, root, anim) {
@@ -199,7 +204,7 @@ const DECOR = {
     const trunk = plain('#4d3a2b', { roughness: 0.95 });
     const needles = plain(d.snow ? '#3c5a4e' : d.dry ? '#8a8448' : '#42703a', { vertexColors: true, roughness: 0.92, emissive: d.snow ? '#0e1c18' : d.dry ? '#1c1a0a' : '#0f1d0b' });
     const snow = plain('#e8f0f6', { vertexColors: true, roughness: 0.7 });
-    mesh(cyl(0.1, 0.27, h * 0.55, 8), trunk, d.x, d.y + h * 0.27, d.z, root);
+    mesh(stem(), trunk, d.x, d.y + h * 0.27, d.z, root).scale.y = h * 0.55;
     for (let i = 0; i < 4; i++) {
       const r = h * (0.29 - i * 0.052);
       // The lowest skirt clears a standing soldier's eyes.
@@ -420,7 +425,7 @@ export function buildLevel(map, renderer, photo = null) {
     const info = material(b.mat);
     const geo = propGeometry(b, info) || (b.shape === 'cylinder'
       ? cylinderGeometry(b, info.scale)
-      : boxGeometry(b, info.scale, info.fit).toNonIndexed());
+      : boxGeometry(b, info.scale, info.fit));
     if (!groups.has(b.mat)) groups.set(b.mat, []);
     groups.get(b.mat).push(geo);
   }

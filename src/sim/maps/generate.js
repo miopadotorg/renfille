@@ -75,11 +75,15 @@ const MODULES = {
     const window = (at) => ({ at, width: 1.4, sill: 1.1, top: 2.1 });
     const door = (at) => ({ at, width: 1.8 });
     const faces = rng.chance(0.5);
-    k.wall(x0, z0, x1, z0, 2.5, t.wall, faces ? [door(2), window(5)] : [window(2), door(5)]);
-    k.wall(x0, z1, x1, z1, 2.5, t.wall, faces ? [window(2), door(5)] : [door(2), window(5)]);
-    // The stairs run along one side; the other side gets the door.
-    k.wall(dir > 0 ? x0 : x1, z0, dir > 0 ? x0 : x1, z1, 2.5, t.wall, [door(rng.range(1.8, 3.8))]);
-    k.wall(dir > 0 ? x1 : x0, z0, dir > 0 ? x1 : x0, z1, 2.5, t.wall, [window(2.8)]);
+    // The stairs run up one side, over its only wall without an opening; the
+    // other side gets the door.
+    const side1 = [door(rng.range(1.8, 3.8))];
+    k.room(hx, z, 7, 5.6, 2.5, t.wall, {
+      north: faces ? [door(2), window(5)] : [window(2), door(5)],
+      south: faces ? [window(2), door(5)] : [door(2), window(5)],
+      west: dir > 0 ? side1 : [],
+      east: dir > 0 ? [] : side1,
+    });
     k.box(hx, 2.5, z, 7.35, 0.3, 5.95, t.roof);
     k.box(hx, 2.8, z0, 7, 0.95, 0.3, t.trim);
     k.box(hx, 2.8, z1, 7, 0.95, 0.3, t.trim);
@@ -87,7 +91,7 @@ const MODULES = {
     const side = dir > 0 ? x1 : x0;
     k.box(side, 2.8, z - 2.05, 0.3, 0.95, 1.5, t.trim);
     k.box(side, 2.8, z + 2.05, 0.3, 0.95, 1.5, t.trim);
-    k.stairs(side + dir * (0.18 + 4.2), z, dir > 0 ? '-x' : '+x', 2.2, 2.8, t.stairs);
+    k.stairs(side + dir * (0.175 + 4.2), z, dir > 0 ? '-x' : '+x', 2.2, 2.8, t.stairs);
     k.crate(hx + rng.range(-1.6, 1.6), z + (faces ? -1.6 : 1.6), 0.9);
     k.light(hx, 2.1, z, t.lamp, 8, 8);
     k.deco('lamp', hx, 2.45, z);
@@ -196,8 +200,8 @@ const CENTRES = {
   },
   bunker(k, t) {
     k.sym(() => {
-      k.wall(-4.5, 4, 4.5, 4, 2.6, t.wall, [{ at: 2.2, width: 1.9 }, { at: 6.4, width: 1.5, sill: 1.15, top: 2 }]);
-      k.wall(4.5, -4, 4.5, 4, 2.6, t.wall, [{ at: 4, width: 2.2 }]);
+      k.wall(-4.675, 4, 4.675, 4, 2.6, t.wall, [{ at: 2.375, width: 1.9 }, { at: 6.575, width: 1.5, sill: 1.15, top: 2 }]);
+      k.wall(4.5, -3.825, 4.5, 3.825, 2.6, t.wall, [{ at: 3.825, width: 2.2 }]);
       k.box(-1.6, 0, 1.4, 1.8, 1.05, 0.6, t.cover);
     });
     k.box(0, 2.6, 0, 9.35, 0.3, 8.35, t.roof, { noStand: true });
@@ -298,6 +302,11 @@ function layout(seed, themeId) {
   return k.map;
 }
 
+// The collision world and navigation grid a layout was checked with, kept for the
+// match so that they are not built twice.
+const checked = new WeakMap();
+export const checkedLevel = (map) => checked.get(map);
+
 // Moves objectives onto ground bots can really reach. Returns false if the
 // layout is broken.
 export function settle(map) {
@@ -321,6 +330,7 @@ export function settle(map) {
   for (const goal of [...map.zones, ...map.hills, ...map.spawns[1]]) {
     if (!nav.findPath(map.spawns[0][0], goal)) return false;
   }
+  checked.set(map, { world, nav });
   return true;
 }
 

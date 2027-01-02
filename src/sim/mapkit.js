@@ -45,13 +45,18 @@ export function createMap(meta) {
     },
 
     // Axis-aligned wall from (x1,z1) to (x2,z2). Openings are
-    // {at, width, sill, top}: `at` is the distance along the wall.
-    wall(x1, z1, x2, z2, h, mat, openings = [], thick = 0.35, y = 0) {
+    // {at, width, sill, top}: `at` is the distance along the wall. `sink` takes
+    // the foot of the wall that far into the ground.
+    wall(x1, z1, x2, z2, h, mat, openings = [], thick = 0.35, y = 0, sink = 0) {
       const alongX = Math.abs(x2 - x1) >= Math.abs(z2 - z1);
       const a = alongX ? Math.min(x1, x2) : Math.min(z1, z2);
       const b = alongX ? Math.max(x1, x2) : Math.max(z1, z2);
       const piece = (from, to, py, ph) => {
         if (to - from < 0.01 || ph < 0.01) return;
+        if (py === y) {
+          py -= sink;
+          ph += sink;
+        }
         const mid = (from + to) / 2;
         if (alongX) kit.box(mid, py, z1, to - from, ph, thick, mat);
         else kit.box(x1, py, mid, thick, ph, to - from, mat);
@@ -70,8 +75,23 @@ export function createMap(meta) {
       piece(cursor, b, y, h);
     },
 
+    // Four walls round (x, z), w by d between their centre lines. The long
+    // corners belong to the north and south walls and the others butt against
+    // them, so the outside is flush and nothing overlaps. Openings are measured
+    // from the centre line of the corner.
+    room(x, z, w, d, h, mat, { north = [], south = [], west = [], east = [] } = {}, thick = 0.35, y = 0, sink = 0) {
+      const t = thick / 2;
+      const shift = (list, by) => list.map((o) => ({ ...o, at: o.at + by }));
+      for (const [side, list] of [[-1, north], [1, south]]) {
+        kit.wall(x - w / 2 - t, z + (side * d) / 2, x + w / 2 + t, z + (side * d) / 2, h, mat, shift(list, t), thick, y, sink);
+      }
+      for (const [side, list] of [[-1, west], [1, east]]) {
+        kit.wall(x + (side * w) / 2, z - d / 2 + t, x + (side * w) / 2, z + d / 2 - t, h, mat, shift(list, -t), thick, y, sink);
+      }
+    },
+
     // Steps climbing from (x, z) towards dir ('+x', '-x', '+z', '-z').
-    stairs(x, z, dir, width, height, mat = 'metal', y = 0) {
+    stairs(x, z, dir, width, height, mat = 'metal', y = 0, sink = 0) {
       const steps = Math.ceil(height / 0.3);
       const rise = height / steps;
       const run = 0.42;
@@ -79,7 +99,7 @@ export function createMap(meta) {
       const sz = dir === '+z' ? 1 : dir === '-z' ? -1 : 0;
       for (let i = 0; i < steps; i++) {
         const off = run * (i + 0.5);
-        kit.box(x + sx * off, y, z + sz * off, sx ? run : width, rise * (i + 1), sz ? run : width, mat);
+        kit.box(x + sx * off, y - sink, z + sz * off, sx ? run : width, rise * (i + 1) + sink, sz ? run : width, mat);
       }
       return steps * run;
     },

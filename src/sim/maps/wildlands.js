@@ -1,7 +1,7 @@
 // Open ground with real hills, rebuilt from every seed: dunes, tundra or moor.
 // The two halves are the same turned 180°, so neither squad gets the high ground.
 import { createMap } from '../mapkit.js';
-import { Terrain, makeNoise, limitSlopes } from '../terrain.js';
+import { Terrain, makeNoise, levelGround } from '../terrain.js';
 import { makeRng } from '../../core/math.js';
 import { settle } from './generate.js';
 
@@ -76,17 +76,29 @@ function buildTerrain(seed, biome) {
       heights[iz * cols + ix] = h;
     }
   }
-  limitSlopes(heights, cols, rows, 0.42);
+  levelGround(heights, cols, rows, flats, 0.42);
   return new Terrain(HALF_W, HALF_D, heights);
 }
 
 // A box standing on the slope: its base sinks into the lowest corner.
 function standing(k, t, x, z, w, h, d, mat, opts) {
-  let low = Infinity;
-  for (const dx of [-w / 2, 0, w / 2]) for (const dz of [-d / 2, 0, d / 2]) low = Math.min(low, t.heightAt(x + dx, z + dz));
+  const low = t.lowestUnder(x, z, w, d);
   const top = t.heightAt(x, z) + h;
   // Heights are symmetric, so the mirrored box sits just as well.
   k.box(x, low - 0.3, z, w, top - low + 0.3, d, mat, opts);
+}
+
+// Whether any box from `from` onwards reaches well into one placed before it.
+function clashes(boxes, from) {
+  const into = 0.15;
+  for (let i = from; i < boxes.length; i++) {
+    const a = boxes[i];
+    for (let j = 0; j < from; j++) {
+      const b = boxes[j];
+      if (a.x1 - b.x0 > into && b.x1 - a.x0 > into && a.z1 - b.z0 > into && b.z1 - a.z0 > into) return true;
+    }
+  }
+  return false;
 }
 
 const COVER = {
@@ -142,18 +154,22 @@ function layout(seed, biomeId) {
   const kinds = ['rocks', 'rocks', 'rocks', 'ruin', 'ruin', 'crates', 'crates', 'container'];
   const spots = [];
   k.sym(() => {
+    // Cover beside the flags, which the scattered pieces make way for.
+    standing(k, terrain, -17, 2.6, 2.8, 1.15, 0.6, biome.wall);
+    standing(k, terrain, -2.8, 3.2, 1.8, 1.3, 1.6, biome.rock, { shape: 'rock' });
     for (const z of [3.5, 10, 16.5, 22]) {
       for (const x of [-20, -10, 0, 10, 20]) {
         const px = x + rng.range(-2.2, 2.2);
         const pz = z + rng.range(-1.5, 1.5);
         if (keepClear.some(([cx, cz, r]) => Math.hypot(px - cx, pz - cz) < r + 1 || Math.hypot(-px - cx, -pz - cz) < r + 1)) continue;
         if (rng.chance(0.14)) continue;
+        const before = k.map.boxes.length;
         COVER[rng.pick(kinds)](k, terrain, rng, px, pz, biome);
+        // Two pieces that would grow into each other: the later one is left out.
+        if (clashes(k.map.boxes, before)) k.map.boxes.length = before;
         spots.push([px + rng.pick([-3, 3]), pz + rng.range(-1, 1)]);
       }
     }
-    standing(k, terrain, -17, 2.6, 2.8, 1.15, 0.6, biome.wall);
-    standing(k, terrain, -2.8, 3.2, 1.8, 1.3, 1.6, biome.rock, { shape: 'rock' });
     // Screens in front of the spawns.
     for (const x of [-15, -4, 7, 17]) standing(k, terrain, x + rng.range(-1, 1), 26.5, rng.range(4, 6), 2.8, 1.4, biome.rock, { shape: 'rock' });
     for (const x of [-12, -7, -2, 3, 8, 13]) k.spawn(x, 31, 0, terrain.heightAt(x, 31));

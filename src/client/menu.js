@@ -198,7 +198,7 @@ export class Menu {
     const skills = Object.entries(SKILLS).map(([id, s]) => [id, s.label]);
     // The big map takes far larger teams than the arenas do.
     const most = MAP_LIST.find((m) => m.id === c.map)?.maxTeam || MAX_TEAM;
-    const sizes = most > MAX_TEAM ? [1, 3, 5, 10, 15, 20, 30, 40, most] : Array.from({ length: most }, (_, i) => i + 1);
+    const sizes = most > MAX_TEAM ? [1, 5, 10, 25, 50, 75, 100, most] : Array.from({ length: most }, (_, i) => i + 1);
     if (c.teamSize !== 'random' && Number(c.teamSize) > most) {
       c.teamSize = String(most);
       save();

@@ -2,29 +2,36 @@
 // squadmate or learned from a Recon Sweep. They drive their soldier with the
 // same command object as the player.
 import { clamp, wrapAngle, anglesTo, dist2D, dist3 } from '../core/math.js';
-import { emptyCmd } from './soldier.js';
+import { emptyCmd, STAND_H } from './soldier.js';
 import { GRENADE } from './weapons.js';
 
 const DEG = Math.PI / 180;
 
+// notice: seconds to spot a whole soldier standing in the open at middling range,
+// straight ahead. reaction: seconds from spotting one to acting on it. decide:
+// how often the choice of target is thought over. turn: radians a second.
 export const SKILLS = {
   rookie: {
-    label: 'Rookie', reaction: 0.75, err: 0.13, settle: 0.95, jitter: 0.085, turn: 4, fov: 100 * DEG,
+    label: 'Rookie', notice: 0.95, reaction: 0.42, decide: 0.9, err: 0.13, settle: 0.95, jitter: 0.085, turn: 3.4, fov: 100 * DEG,
     view: 45, head: 0.02, lag: 0.2, grenade: 0.15, cover: 0.25, strafe: 0.35, recoil: 0.2, pause: 1.9, memory: 5,
   },
   regular: {
-    label: 'Regular', reaction: 0.48, err: 0.09, settle: 0.65, jitter: 0.05, turn: 6, fov: 112 * DEG,
+    label: 'Regular', notice: 0.66, reaction: 0.3, decide: 0.6, err: 0.09, settle: 0.65, jitter: 0.05, turn: 4.8, fov: 112 * DEG,
     view: 55, head: 0.08, lag: 0.13, grenade: 0.45, cover: 0.5, strafe: 0.7, recoil: 0.55, pause: 1.25, memory: 7,
   },
   elite: {
-    label: 'Elite', reaction: 0.32, err: 0.06, settle: 0.42, jitter: 0.028, turn: 9, fov: 122 * DEG,
+    label: 'Elite', notice: 0.46, reaction: 0.22, decide: 0.4, err: 0.06, settle: 0.42, jitter: 0.028, turn: 6.5, fov: 122 * DEG,
     view: 65, head: 0.18, lag: 0.07, grenade: 0.7, cover: 0.75, strafe: 0.9, recoil: 0.8, pause: 0.85, memory: 9,
   },
   nightmare: {
-    label: 'Nightmare', reaction: 0.19, err: 0.035, settle: 0.26, jitter: 0.015, turn: 13, fov: 132 * DEG,
+    label: 'Nightmare', notice: 0.31, reaction: 0.15, decide: 0.25, err: 0.035, settle: 0.26, jitter: 0.015, turn: 9, fov: 132 * DEG,
     view: 80, head: 0.35, lag: 0.03, grenade: 0.85, cover: 0.9, strafe: 1, recoil: 0.95, pause: 0.6, memory: 11,
   },
 };
+
+// What of a soldier can show: height as a share of their own, metres to the
+// side, and how much seeing it gives away. Adds up to 1.
+const BODY = [[0.9, 0, 0.2], [0.68, 0, 0.25], [0.72, 0.2, 0.15], [0.72, -0.2, 0.15], [0.48, 0, 0.15], [0.2, 0, 0.1]];
 
 export class BotBrain {
   constructor(match, soldier, skill, role) {
@@ -45,10 +52,14 @@ export class BotBrain {
     this.yaw = this.soldier.yaw;
     this.pitch = 0;
     this.perceiveT = this.soldier.id * 0.011;
+    this.decideT = 0;
+    this.engage = null;
+    this.stride = null;
     this.objectiveT = 0;
     this.seenBy = [];
     this.goal = null;
     this.post = null;
+    this.orders = null;
     this.goalZone = null;
     this.patrol = null;
     this.cover = null;
@@ -73,14 +84,15 @@ export class BotBrain {
   mem(enemy) {
     let m = this.memory.get(enemy.id);
     if (!m) {
-      m = { enemy, pos: { ...enemy.pos }, known: -100, seen: -100, aw: 0, visible: false, part: 'chest', since: 0 };
+      m = { enemy, pos: { ...enemy.pos }, known: -100, seen: -100, aw: 0, visible: false, part: 'chest', since: 0, luck: 1 };
       this.memory.set(enemy.id, m);
     }
     return m;
   }
 
   // Rough information (sound, damage, radio).
-  alert(enemy, pos, noise, awareness = 0.4) {
+  // It tells a bot where to look, but it still has to spot the enemy there.
+  alert(enemy, pos, noise, awareness = 0.25) {
     if (!enemy || enemy.team === this.soldier.team || !enemy.alive) return;
     const m = this.mem(enemy);
     m.aw = Math.max(m.aw, awareness);
@@ -91,12 +103,48 @@ export class BotBrain {
   }
 
   suppress(shooter) {
-    this.alert(shooter, shooter.pos, 2.5, 0.65);
+    this.alert(shooter, shooter.pos, 3, 0.35);
   }
 
   hurt(attacker, from) {
     if (!attacker || attacker === this.soldier) return;
-    this.alert(attacker, from ? { x: from.x, y: attacker.pos.y, z: from.z } : attacker.pos, 1.5, 0.85);
+    this.alert(attacker, from ? { x: from.x, y: attacker.pos.y, z: from.z } : attacker.pos, 2, 0.5);
+  }
+
+  // How plainly an enemy shows from `eye`, from 0 to 1: the share of the body in
+  // sight, less when it is framed by a window, a doorway or a crack rather than
+  // standing clear, and less again under a roof. `part` is the part already known to be in sight.
+  exposure(eye, e, part) {
+    const { world } = this.match;
+    const { x, y, z } = e.pos;
+    const dx = x - eye.x;
+    const dz = z - eye.z;
+    const d = Math.hypot(dx, dz) || 1;
+    const sees = (up, side) => world.lineOfSight(eye, { x: x - (dz / d) * side, y: y + up, z: z + (dx / d) * side });
+    let share = 0;
+    for (const [up, side, weight] of BODY) if (sees(e.height * up, side)) share += weight;
+    const beside = e.height * (part === 'head' ? 0.9 : 0.68);
+    const clear = (sees(beside, 1.1) ? 1 : 0) + (sees(beside, -1.1) ? 1 : 0);
+    // Indoors is dim to someone looking in from outside.
+    const roofed = (p, up) => world.raycast(p.x, p.y + up, p.z, 0, 1, 0, 6) !== null;
+    const dim = roofed(e.pos, e.height) && !roofed(eye, 0.2) ? 0.65 : 1;
+    return Math.max(0.1, share) * (clear === 2 ? 1 : clear ? 0.75 : 0.35) * dim;
+  }
+
+  // How fast an enemy in sight is noticed, in shares of the whole per second.
+  noticeRate(eye, e, m, part, d, off) {
+    const { match, soldier: s, skill } = this;
+    let rate = 1.3 - Math.min(1, d / skill.view);
+    // The corner of the eye is slow.
+    rate *= 1.25 - 0.8 * Math.min(1, off);
+    const speed = Math.hypot(e.vel.x, e.vel.z);
+    rate *= speed > 4 ? 1.35 : speed > 1.5 ? 1.1 : 0.75;
+    rate *= (this.exposure(eye, e, part) * (e.height / STAND_H)) ** 0.8;
+    // Muzzle flash gives anyone away, and a warning helps.
+    if (match.time - e.lastShot < 0.6) rate *= 2.5;
+    if (match.time - m.known < 3) rate *= 1.3;
+    if (s.sprinting) rate *= 0.75;
+    return (Math.min(2.2, rate) * m.luck) / skill.notice;
   }
 
   perceive(dt) {
@@ -105,42 +153,38 @@ export class BotBrain {
     const skill = this.skill;
     const eye = s.eye();
     // In a crowd only the nearest few in view are looked at closely.
-    let near = null;
-    if (match.crowded) {
-      near = new Set(match.soldiers
-        .filter((e) => e.team !== s.team && e.alive)
-        .map((e) => [e, dist3(s.pos, e.pos)])
-        .filter(([e, d]) => d < skill.view && (d < 2.5 || Math.abs(wrapAngle(Math.atan2(-(e.pos.x - s.pos.x), -(e.pos.z - s.pos.z)) - this.yaw)) < skill.fov * 0.7))
-        .sort((a, b) => a[1] - b[1])
-        .slice(0, 8)
-        .map(([e]) => e));
-    }
+    const near = match.crowded ? this.nearest(8) : null;
     for (const e of match.soldiers) {
       if (e.team === s.team) continue;
       if (!e.alive) {
         this.memory.delete(e.id);
         continue;
       }
+      // In a crowd, only those noticed are kept in mind, and not for ever.
+      if (near && !near.includes(e)) {
+        const old = this.memory.get(e.id);
+        if (!old) continue;
+        if (match.time - old.known > 12) {
+          this.memory.delete(e.id);
+          continue;
+        }
+      }
       const m = this.mem(e);
       const d = dist3(s.pos, e.pos);
       let part = null;
       let off = 0;
-      if (d < skill.view && (!near || near.has(e))) {
+      if (d < skill.view && (!near || near.includes(e))) {
         off = Math.abs(wrapAngle(Math.atan2(-(e.pos.x - s.pos.x), -(e.pos.z - s.pos.z)) - this.yaw));
         const wide = match.time - m.seen < 1.2 ? 1.35 : 1;
-        if (off < (skill.fov / 2) * wide || d < 2.5) {
+        if (off < (skill.fov / 2) * wide || d < 1.6) {
           if (match.canSee(eye, e.chest())) part = 'chest';
           else if (match.canSee(eye, e.eye())) part = 'head';
         }
       }
       if (part) {
-        let rate = 1 / skill.reaction;
-        rate *= 1.35 - Math.min(1, d / skill.view) * 0.95;
-        rate *= off < 0.3 ? 1.3 : off < 0.75 ? 1 : 0.6;
-        rate *= Math.hypot(e.vel.x, e.vel.z) > 1.5 ? 1.2 : 0.8;
-        if (e.crouching) rate *= 0.75;
-        if (part === 'head') rate *= 0.65;
-        if (match.time - e.lastShot < 0.6) rate *= 2;
+        // Nobody takes quite as long twice.
+        if (m.aw <= 0) m.luck = match.rng.range(0.75, 1.3);
+        const rate = m.visible ? 1 / skill.notice : this.noticeRate(eye, e, m, part, d, off);
         m.aw = Math.min(1.3, m.aw + rate * dt);
       } else {
         m.aw = Math.max(0, m.aw - dt * 0.45);
@@ -153,35 +197,98 @@ export class BotBrain {
         }
         m.part = part;
         m.pos = { ...e.pos };
+        const news = !m.visible;
         m.seen = m.known = match.time;
+        // A big team only passes on first sightings.
+        if (match.crowded && !news) {
+          m.visible = true;
+          continue;
+        }
         for (const ally of match.bots) {
           if (ally === this || ally.soldier.team !== s.team || !ally.soldier.alive) continue;
           // Across a big map, word only reaches those nearby.
           if (match.map.big && dist2D(ally.soldier.pos, s.pos) > 45) continue;
           const am = ally.mem(e);
-          if (!am.visible && match.time - am.known > 0.8) ally.alert(e, e.pos, 2, 0.3);
+          if (!am.visible && match.time - am.known > 0.8) ally.alert(e, e.pos, 3, 0.12);
         }
       }
       m.visible = visible;
     }
 
-    for (const sound of match.sounds) {
-      const e = sound.soldier;
-      if (e.team === s.team || !e.alive) continue;
-      const d = dist3(s.pos, e.pos);
-      if (d < sound.range) this.alert(e, e.pos, 1 + d * 0.14, d < 15 ? 0.55 : 0.35);
-    }
+    this.hear();
 
     if (match.recon[s.team] > 0) {
       for (const e of match.soldiers) {
         if (e.team === s.team || !e.alive || e.perk === 'ghost') continue;
         const m = this.mem(e);
-        if (match.time - m.known > 1.5) this.alert(e, e.pos, 0.5, 0.3);
+        if (match.time - m.known > 1.5) this.alert(e, e.pos, 0.5, 0.15);
       }
     }
   }
 
-  chooseTarget() {
+  // The closest few enemies in front of this soldier.
+  nearest(count) {
+    const s = this.soldier;
+    const skill = this.skill;
+    const found = [];
+    const far = [];
+    const view = skill.view * skill.view;
+    for (const e of this.match.soldiers) {
+      if (e.team === s.team || !e.alive) continue;
+      const dx = e.pos.x - s.pos.x;
+      const dz = e.pos.z - s.pos.z;
+      const d = dx * dx + dz * dz;
+      if (d >= view || (found.length === count && d >= far[count - 1])) continue;
+      if (d > 6.25 && Math.abs(wrapAngle(Math.atan2(-dx, -dz) - this.yaw)) >= skill.fov * 0.7) continue;
+      let i = Math.min(found.length, count - 1);
+      for (; i > 0 && far[i - 1] > d; i--) {
+        far[i] = far[i - 1];
+        found[i] = found[i - 1];
+      }
+      far[i] = d;
+      found[i] = e;
+    }
+    return found;
+  }
+
+  // Gunfire and footsteps. Amid hundreds of soldiers each bot catches a share.
+  hear() {
+    const match = this.match;
+    const s = this.soldier;
+    for (let i = match.thinned ? s.id % 4 : 0; i < match.sounds.length; i += match.thinned ? 4 : 1) {
+      const sound = match.sounds[i];
+      const e = sound.soldier;
+      if (e.team === s.team || !e.alive) continue;
+      const dx = s.pos.x - e.pos.x;
+      const dz = s.pos.z - e.pos.z;
+      if (dx * dx + dz * dz >= sound.range * sound.range) continue;
+      const d = dist3(s.pos, e.pos);
+      if (d < sound.range) this.alert(e, e.pos, 1.5 + d * 0.18, d < 15 ? 0.3 : 0.15);
+    }
+  }
+
+  // Thinking for a very large battle: less often the further from the player,
+  // with the last orders held in between.
+  pace(dt) {
+    const match = this.match;
+    const s = this.soldier;
+    this.owed = (this.owed || 0) + dt;
+    const p = match.player;
+    const close = p && Math.abs(p.pos.x - s.pos.x) < 35 && Math.abs(p.pos.z - s.pos.z) < 35;
+    const every = close ? 2 : match.soldiers.length > 150 ? 6 : 4;
+    if (!this.orders || (match.ticks + s.id) % every === 0) {
+      this.orders = this.think(Math.min(this.owed, 0.15));
+      this.owed = 0;
+    }
+    return { ...this.orders };
+  }
+
+  chooseTarget(dt) {
+    // Stay with one enemy for a while instead of weighing them all every tick.
+    this.decideT -= dt;
+    const now = this.target;
+    if (this.decideT > 0 && now && now.visible && now.enemy.alive && this.memory.get(now.enemy.id) === now) return now;
+    this.decideT = this.skill.decide * this.match.rng.range(0.7, 1.3);
     let best = null;
     let bestScore = -Infinity;
     const s = this.soldier;
@@ -255,7 +362,7 @@ export class BotBrain {
       // Teammates favour different routes so the squad does not bunch up.
       const lane = (this.role - 1) * 9;
       // A long march is planned a stretch at a time.
-      // Each soldier swings a little wide of the straight line, so that fifty
+      // Each soldier swings a little wide of the straight line, so that a crowd
       // of them cross the field as a front instead of a queue.
       let to = goal;
       const far = dist2D(s.pos, goal);
@@ -353,6 +460,31 @@ export class BotBrain {
     return best;
   }
 
+  // Takes on an enemy just spotted. True until the bot has had time to react;
+  // meanwhile it carries on with whatever it was doing.
+  reacting(dt, m) {
+    const { match, soldier: s, skill } = this;
+    const e = m.enemy;
+    const old = this.engage;
+    if (!old || old.id !== e.id || match.time - old.last > 0.8) {
+      const flick = Math.abs(wrapAngle(anglesTo(s.eye(), e.chest()).yaw - this.yaw));
+      const scale = skill.err * (1 + flick * 1.2) * (s.lastHurt > match.time - 0.4 ? 1.4 : 1);
+      // Someone who was only just out of sight is half expected.
+      const expected = old && old.id === e.id && match.time - old.last < 3;
+      this.engage = {
+        id: e.id, errYaw: match.rng.gauss() * scale, errPitch: match.rng.gauss() * scale * 0.6,
+        head: match.rng.chance(skill.head), t: 0, last: match.time,
+        wait: skill.reaction * match.rng.range(0.7, 1.4) * (expected ? 0.5 : 1),
+      };
+      this.cover = null;
+    }
+    const eng = this.engage;
+    eng.last = match.time;
+    if (eng.wait <= 0) return false;
+    eng.wait -= dt;
+    return true;
+  }
+
   combat(dt, cmd, m) {
     const match = this.match;
     const rng = match.rng;
@@ -363,17 +495,7 @@ export class BotBrain {
     const def = w.def;
     const d = dist3(s.pos, e.pos);
 
-    if (!this.engage || this.engage.id !== e.id || match.time - this.engage.last > 0.8) {
-      const flick = Math.abs(wrapAngle(anglesTo(s.eye(), e.chest()).yaw - this.yaw));
-      const scale = skill.err * (1 + flick * 1.2) * (s.lastHurt > match.time - 0.4 ? 1.4 : 1);
-      this.engage = {
-        id: e.id, errYaw: rng.gauss() * scale, errPitch: rng.gauss() * scale * 0.6,
-        head: rng.chance(skill.head), t: 0, last: match.time,
-      };
-      this.cover = null;
-    }
     const eng = this.engage;
-    eng.last = match.time;
     eng.t += dt;
 
     const head = eng.head || m.part === 'head';
@@ -411,7 +533,7 @@ export class BotBrain {
     cmd.ads = scoped ? d > 4 : d > (def.pellets ? 6 : 8);
 
     // Trigger discipline.
-    const ready = eng.t > skill.reaction * 0.25 && onTarget && (!scoped || s.adsT > 0.9);
+    const ready = onTarget && (!scoped || s.adsT > 0.9);
     if (def.auto) {
       if (this.pauseT > 0) this.pauseT -= dt;
       else if (ready || this.burstT > 0) {
@@ -674,14 +796,7 @@ export class BotBrain {
       const every = match.crowded ? 1 / 8 : 1 / 15;
       this.perceiveT += every;
       this.perceive(every);
-    } else if (match.sounds.length) {
-      for (const sound of match.sounds) {
-        const e = sound.soldier;
-        if (e.team === s.team || !e.alive) continue;
-        const d = dist3(s.pos, e.pos);
-        if (d < sound.range) this.alert(e, e.pos, 1 + d * 0.14, d < 15 ? 0.55 : 0.35);
-      }
-    }
+    } else if (match.sounds.length) this.hear();
 
     if (s.blind > 0.4) {
       // Flashed: stumble and sometimes spray.
@@ -689,10 +804,18 @@ export class BotBrain {
       cmd.fire = match.rng.chance(0.12) && s.weapon.def.auto;
       this.target = null;
     } else {
-      this.target = this.chooseTarget();
-      if (this.target && !this.throwPlan) this.combat(dt, cmd, this.target);
-      else this.travel(dt, cmd);
+      this.target = this.chooseTarget(dt);
+      if (!this.target || this.throwPlan) {
+        this.travel(dt, cmd);
+      } else if (this.reacting(dt, this.target)) {
+        const w = this.stride;
+        if (w && (w.x || w.z) && this.canStep(w.x, w.z)) this.wish = { x: w.x, z: w.z };
+        cmd.crouch = s.crouching;
+      } else {
+        this.combat(dt, cmd, this.target);
+      }
     }
+    this.stride = { ...this.wish };
 
     if (this.throwPlan) {
       const t = this.throwPlan;
@@ -723,7 +846,9 @@ export class BotBrain {
     for (const o of match.soldiers) {
       if (o === s || o.team !== s.team || !o.alive) continue;
       const dx = s.pos.x - o.pos.x;
+      if (dx > 1.1 || dx < -1.1) continue;
       const dz = s.pos.z - o.pos.z;
+      if (dz > 1.1 || dz < -1.1) continue;
       const d = Math.hypot(dx, dz);
       if (d < 1.1 && d > 0.01 && this.canStep(dx / d, dz / d)) {
         this.wish.x += (dx / d) * (1.1 - d);

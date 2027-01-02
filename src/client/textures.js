@@ -163,17 +163,24 @@ function normalFrom(heightCanvas, strength) {
   const src = heightCanvas.getContext('2d').getImageData(0, 0, size, size).data;
   const [c, g] = canvas(size);
   const out = g.createImageData(size, size);
-  const at = (x, y) => src[(((y + size) % size) * size + ((x + size) % size)) * 4] / 255;
+  const { data } = out;
+  const steep = (strength * DETAIL) / 255;
   for (let y = 0; y < size; y++) {
+    // The picture repeats, so the first and last rows and columns are neighbours.
+    const row = y * size;
+    const above = (y ? y - 1 : size - 1) * size;
+    const below = (y < size - 1 ? y + 1 : 0) * size;
     for (let x = 0; x < size; x++) {
-      const dx = (at(x + 1, y) - at(x - 1, y)) * strength * DETAIL;
-      const dy = (at(x, y + 1) - at(x, y - 1)) * strength * DETAIL;
-      const len = Math.hypot(dx, dy, 1);
-      const i = (y * size + x) * 4;
-      out.data[i] = (-dx / len) * 127 + 128;
-      out.data[i + 1] = (dy / len) * 127 + 128;
-      out.data[i + 2] = (1 / len) * 127 + 128;
-      out.data[i + 3] = 255;
+      const left = x ? x - 1 : size - 1;
+      const right = x < size - 1 ? x + 1 : 0;
+      const dx = (src[(row + right) * 4] - src[(row + left) * 4]) * steep;
+      const dy = (src[(below + x) * 4] - src[(above + x) * 4]) * steep;
+      const k = 127 / Math.sqrt(dx * dx + dy * dy + 1);
+      const i = (row + x) * 4;
+      data[i] = 128 - dx * k;
+      data[i + 1] = 128 + dy * k;
+      data[i + 2] = 128 + k;
+      data[i + 3] = 255;
     }
   }
   g.putImageData(out, 0, 0);

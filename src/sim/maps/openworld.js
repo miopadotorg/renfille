@@ -1,13 +1,13 @@
 // A whole district from one seed: a village in the middle, walled outposts,
-// farms, woods, rocks and ruins across 180 x 240 m of rolling ground, for up to
-// fifty a side. The two halves are the same turned 180°.
+// farms, woods, rocks and ruins across 230 x 300 m of rolling ground, for up to
+// 125 a side. The two halves are the same turned 180°.
 import { createMap } from '../mapkit.js';
-import { Terrain, makeNoise, limitSlopes } from '../terrain.js';
+import { Terrain, makeNoise, levelGround } from '../terrain.js';
 import { makeRng } from '../../core/math.js';
 import { BIOMES } from './wildlands.js';
 
-const HALF_W = 90;
-const HALF_D = 120;
+const HALF_W = 115;
+const HALF_D = 150;
 
 const NAMES = {
   dunes: ['Amber Expanse', 'Long Mirage', 'Red Country'],
@@ -22,7 +22,7 @@ const smooth = (a, b, v) => {
 };
 
 // Places that need level ground: [x, z, radius]. Each also has a mirror image.
-const FLATS = [[0, 0, 25], [0, 106, 24], [58, 0, 15], [46, 56, 13], [-46, 52, 13]];
+const FLATS = [[0, 0, 27], [0, 134, 44], [74, 0, 15], [58, 70, 15], [-58, 66, 15], [30, 38, 14]];
 
 function buildTerrain(seed) {
   const noise = makeNoise(seed);
@@ -37,19 +37,24 @@ function buildTerrain(seed) {
     if (x || z) flats.push([-x, -z, r, level]);
   }
   const heights = new Float32Array(cols * rows);
-  for (let iz = 0; iz < rows; iz++) {
+  // One half is worked out and the other is its mirror image.
+  const last = heights.length - 1;
+  for (let iz = 0; iz * 2 < rows; iz++) {
     for (let ix = 0; ix < cols; ix++) {
+      const i = iz * cols + ix;
+      if (i > last - i) break;
       const x = ix - HALF_W;
       const z = iz - HALF_D;
       let h = Math.max(0, shape(x, z));
       for (const [fx, fz, r, level] of flats) {
+        if (Math.abs(x - fx) >= r + 12 || Math.abs(z - fz) >= r + 12) continue;
         const d = Math.hypot(x - fx, z - fz);
         if (d < r + 12) h += (level - h) * (1 - smooth(r, r + 12, d));
       }
-      heights[iz * cols + ix] = h;
+      heights[i] = heights[last - i] = h;
     }
   }
-  limitSlopes(heights, cols, rows, 0.4);
+  levelGround(heights, cols, rows, flats, 0.4);
   return new Terrain(HALF_W, HALF_D, heights);
 }
 
@@ -70,9 +75,8 @@ function layout(seed, biomeId) {
     seed,
     terrain,
     big: true,
-    maxTeam: 50,
+    maxTeam: 125,
     navCell: 1.2,
-    stride: 0.9,
     meshCell: 1,
     tile: 30,
     rockDetail: 9,
@@ -92,8 +96,7 @@ function layout(seed, biomeId) {
 
   // A box standing on the slope: its base sinks into the lowest corner.
   const standing = (x, z, w, h, d, mat, opts) => {
-    let low = Infinity;
-    for (const dx of [-w / 2, 0, w / 2]) for (const dz of [-d / 2, 0, d / 2]) low = Math.min(low, ground(x + dx, z + dz));
+    const low = terrain.lowestUnder(x, z, w, d);
     k.box(x, low - 0.3, z, w, ground(x, z) + h - low + 0.3, d, mat, opts);
   };
 
@@ -105,26 +108,36 @@ function layout(seed, biomeId) {
   const free = (x, z, r) => Math.abs(x) < HALF_W - r && Math.abs(z) < HALF_D - r
     && taken.every(([tx, tz, tr]) => Math.hypot(x - tx, z - tz) >= r + tr);
 
-  // A one-room house on level ground: doors on two sides, windows on the others,
-  // and on some a flat roof with stairs up to it.
+  // A one-room house on level ground, with its walls set into the earth. The two
+  // doors face each other but are set apart, so that there is no straight view
+  // from one through the other, and the other sides have a window each. Some have
+  // a flat roof to fight from, with stairs up the side that has no openings.
+  const SINK = 0.3;
   const house = (x, z, w, d, stairs) => {
     const y = ground(x, z);
     const h = 3;
-    const door = (len) => ({ at: len / 2 + rng.range(-1, 1), width: 1.9, top: 2.5 });
-    const window = (len) => ({ at: len * 0.5, width: 1.6, sill: 1.05, top: 2.2 });
-    const alongX = rng.chance(0.5);
     const mat = biome.wall;
-    k.wall(x - w / 2, z - d / 2, x + w / 2, z - d / 2, h, mat, [alongX ? door(w) : window(w)], 0.35, y);
-    k.wall(x - w / 2, z + d / 2, x + w / 2, z + d / 2, h, mat, [alongX ? door(w) : window(w)], 0.35, y);
-    k.wall(x - w / 2, z - d / 2, x - w / 2, z + d / 2, h, mat, [alongX ? window(d) : door(d)], 0.35, y);
-    k.wall(x + w / 2, z - d / 2, x + w / 2, z + d / 2, h, mat, [alongX ? window(d) : door(d)], 0.35, y);
-    k.box(x, y + h, z, w + 0.5, 0.25, d + 0.5, 'concrete');
-    if (stairs) {
-      const height = h + 0.25;
-      const run = Math.ceil(height / 0.3) * 0.42;
-      k.stairs(x - run / 2, z + d / 2 + 1.1, '+x', 1.5, height, 'stone', y);
-      for (const dx of [-w / 2 + 0.2, w / 2 - 0.2]) k.box(x + dx, y + h + 0.25, z, 0.3, 0.8, d, mat);
+    const turn = rng.chance(0.5);
+    const door = (len, far) => [{ at: len * (far ? 0.7 : 0.3), width: 2, top: 2.5 }];
+    const window = (len) => [{ at: len / 2 + rng.range(-0.4, 0.4), width: 1.4, sill: 1.05, top: 2.1 }];
+    const through = stairs || rng.chance(0.5);
+    k.room(x, z, w, d, h, mat, through
+      ? { west: door(d, turn), east: door(d, !turn), north: window(w), south: stairs ? [] : window(w) }
+      : { north: door(w, turn), south: door(w, !turn), west: window(d), east: window(d) }, 0.35, y, SINK);
+    const face = d / 2 + 0.175;
+    if (!stairs) {
+      k.box(x, y + h, z, w + 0.5, 0.25, d + 0.5, 'concrete');
+      return;
     }
+    // The roof stops at the wall on the side the stairs climb.
+    k.box(x, y + h, z - 0.0375, w + 0.5, 0.25, face * 2 + 0.075, 'concrete');
+    const height = h + 0.25;
+    const run = Math.ceil(height / 0.3) * 0.42;
+    const landing = 1.3;
+    const from = x - (run + landing) / 2;
+    k.stairs(from, z + face + 0.8, '+x', 1.6, height, 'stone', y, SINK);
+    k.box(from + run + landing / 2, y - SINK, z + face + 0.8, landing, height + SINK, 1.6, 'stone');
+    for (const dx of [-w / 2 + 0.2, w / 2 - 0.2]) k.box(x + dx, y + h + 0.25, z, 0.3, 0.8, d, mat);
   };
 
   const tree = (x, z) => {
@@ -162,7 +175,7 @@ function layout(seed, biomeId) {
   };
 
   // The spawn grounds and the routes out of them stay clear.
-  claim(0, 106, 22);
+  claim(0, 140, 44);
 
   k.sym(() => {
     // The village: half its houses, mirrored into a ring round the square.
@@ -178,25 +191,25 @@ function layout(seed, biomeId) {
     standing(4.5, 9, 0.6, 1.15, 2.6, biome.wall);
 
     // One outpost here, its twin opposite: a broken wall round a yard.
-    const ox = 58;
+    const ox = 74;
     for (const [x, z, w, d] of [[ox - 7, -11, 8, 0.5], [ox + 7, -11, 6, 0.5], [ox - 6, 11, 7, 0.5], [ox + 8, 11, 6, 0.5], [ox - 12, -5, 0.5, 8], [ox - 12, 7, 0.5, 5], [ox + 12, 0, 0.5, 11]]) {
       standing(x, z, w, 2.4, d, biome.wall);
     }
     standing(ox - 5, -5, 6, 2.6, 2.5, 'containerBlue');
     standing(ox + 6, 6, 2.5, 2.6, 6, 'containerOrange');
-    crates(ox + 4, -5);
+    crates(ox - 1, 6);
     crates(ox - 6, 5);
     // Its watchtower.
     const ty = ground(ox + 8, -6);
-    for (const dx of [-1.5, 1.5]) for (const dz of [-1.5, 1.5]) k.box(ox + 8 + dx, ty, -6 + dz, 0.3, 2.9, 0.3, 'wood');
+    for (const dx of [-1.5, 1.5]) for (const dz of [-1.5, 1.5]) k.box(ox + 8 + dx, ty - SINK, -6 + dz, 0.3, 2.9 + SINK, 0.3, 'wood');
     k.box(ox + 8, ty + 2.9, -6, 3.6, 0.2, 3.6, 'wood');
     k.box(ox + 8, ty + 3.1, -7.7, 3.6, 0.9, 0.2, 'wood');
     k.box(ox + 9.7, ty + 3.1, -6, 0.2, 0.9, 3.6, 'wood');
-    k.stairs(ox + 1.9, -6, '+x', 1.4, 3.1, 'wood', ty);
+    k.stairs(ox + 1.9, -6, '+x', 1.4, 3.1, 'wood', ty, SINK);
     claim(ox, 0, 16);
 
     // Two farms on this side.
-    for (const [fx, fz] of [[46, 56], [-46, 52]]) {
+    for (const [fx, fz] of [[58, 70], [-58, 66]]) {
       house(fx - 4, fz - 2, 8, 7, true);
       house(fx + 6, fz + 4, 6, 6, false);
       for (let i = -2; i <= 2; i++) standing(fx + i * 3.4, fz - 10, 2.4, 1.15, 0.5, biome.wall);
@@ -205,11 +218,22 @@ function layout(seed, biomeId) {
       claim(fx, fz, 14);
     }
 
+    // A hamlet on the way out from the village.
+    for (const [x, z, w, d, stairs] of [[25, 36, 8, 7, true], [36, 42, 6, 6, false]]) {
+      house(x, z, w, d, stairs);
+      claim(x, z, 6);
+    }
+
     // Screens in front of the spawn ground.
-    for (const x of [-30, -16, -2, 12, 26]) rocks(x + rng.range(-2, 2), 88 + rng.range(-2, 2), rng.range(3.5, 5));
+    for (const sx of [-52, -38, -24, -10, 4, 18, 32, 46]) {
+      const x = sx + rng.range(-2, 2);
+      const z = 108 + rng.range(-2, 2);
+      rocks(x, z, rng.range(3.5, 5));
+      claim(x, z, 4.5);
+    }
 
     // Woods.
-    for (const [wx, wz, r] of [[-64, 30, 17], [66, 34, 15], [-30, 74, 11], [24, 40, 10], [-74, 84, 14], [68, 88, 13], [-36, 20, 9]]) {
+    for (const [wx, wz, r] of [[-82, 38, 20], [86, 42, 18], [-32, 92, 13], [40, 92, 11], [-94, 104, 17], [90, 112, 16], [-42, 24, 10], [4, 60, 9], [-96, -12, 13]]) {
       const count = Math.round(r * r * 0.11 * WOODS[id]);
       for (let i = 0; i < count; i++) {
         const a = rng() * Math.PI * 2;
@@ -223,8 +247,8 @@ function layout(seed, biomeId) {
     }
 
     // Cover everywhere else, one piece to each patch of ground.
-    for (let gz = 7; gz < 98; gz += 13) {
-      for (let gx = -82; gx <= 82; gx += 13) {
+    for (let gz = 7; gz < HALF_D - 22; gz += 13) {
+      for (let gx = -HALF_W + 8; gx <= HALF_W - 8; gx += 13) {
         const x = gx + rng.range(-4.5, 4.5);
         const z = gz + rng.range(-4.5, 4.5);
         if (rng.chance(0.12) || !free(x, z, 4)) continue;
@@ -239,28 +263,28 @@ function layout(seed, biomeId) {
       }
     }
 
-    // Where the squads start: room for fifty in ranks.
-    for (const z of [101, 104.5, 108, 111.5]) {
-      for (let x = -19.5; x <= 20; x += 3) k.spawn(x, z, 0, ground(x, z));
+    // Where the squads start: room for 125 in ranks.
+    for (const z of [128, 131.5, 135, 138.5, 142]) {
+      for (let x = -37.5; x <= 38; x += 3) k.spawn(x, z, 0, ground(x, z));
     }
   });
 
   // Forward points a squad mate can come back at.
-  for (const [x, z] of [[0, 62], [-26, 44], [30, 60], [-62, 50], [62, 58], [-30, 22], [34, 24], [0, 34]]) {
+  for (const [x, z] of [[0, 78], [-32, 56], [38, 74], [-78, 64], [78, 74], [-38, 28], [44, 24], [0, 40]]) {
     for (const [dx, dz] of [[0, 0], [2.5, 1], [-2.5, -1]]) {
       k.map.rally[0].push({ x: x + dx, y: ground(x + dx, z + dz), z: z + dz, yaw: 0 });
       k.map.rally[1].push({ x: -x - dx, y: ground(-x - dx, -z - dz), z: -z - dz, yaw: Math.PI });
     }
   }
   for (const p of k.map.hotspots) p.y = ground(p.x, p.z);
-  for (const [x, z] of [[-20, 40], [20, -40], [-58, 0], [58, 0], [0, 24], [0, -24], [0, 0]]) k.map.hotspots.push({ x, y: ground(x, z), z });
+  for (const [x, z] of [[-24, 50], [24, -50], [-74, 0], [74, 0], [0, 24], [0, -24], [0, 0]]) k.map.hotspots.push({ x, y: ground(x, z), z });
   // The middle of the field, where the fighting is meant to be.
-  k.map.core = k.map.hotspots.filter((p) => Math.abs(p.z) < 45 && Math.abs(p.x) < 66);
+  k.map.core = k.map.hotspots.filter((p) => Math.abs(p.z) < 58 && Math.abs(p.x) < 84);
 
-  k.zone('A', -58, 0, 6, ground(-58, 0));
-  k.zone('B', 0, 0, 6, ground(0, 0));
-  k.zone('C', 58, 0, 6, ground(58, 0));
-  for (const [x, z] of [[0, 0], [-30, -30], [30, 30], [-58, 0], [58, 0]]) k.hill(x, z, 7, ground(x, z));
+  k.zone('A', -74, 0, 7, ground(-74, 0));
+  k.zone('B', 0, 0, 7, ground(0, 0));
+  k.zone('C', 74, 0, 7, ground(74, 0));
+  for (const [x, z] of [[0, 0], [-38, -38], [38, 38], [-74, 0], [74, 0]]) k.hill(x, z, 8, ground(x, z));
   return k.map;
 }
 
