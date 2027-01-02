@@ -30,6 +30,14 @@ Worker with static assets. No file is larger than 25 MiB, which is Cloudflare's
 limit for one file. To try it on a `workers.dev` address instead, delete the
 `routes` line in `wrangler.jsonc`.
 
+## Or on GitHub Pages
+
+Under Settings → Pages, set **Source** to **GitHub Actions**, then run the
+**Pages** workflow from the Actions tab (it also runs on every push to `main`).
+It publishes the `public` folder to `https://miopadotorg.github.io/renfille/`.
+For your own domain, enter it under Settings → Pages and point a `CNAME` DNS
+record for it at `miopadotorg.github.io`.
+
 ## What is in it
 
 - **4 modes:** Team Deathmatch, Domination, Hotzone, Last Squad (one life a round)
