@@ -44,6 +44,13 @@ export class Viewmodel {
     this.kickRot = 0;
     this.sprint = 0;
     this.land = 0;
+    // How far the gun trails a sidestep, a jump and the last fall.
+    this.lean = 0;
+    this.lift = 0;
+    this.fall = 0;
+    // 1 while the gun is still coming up after appearing somewhere new.
+    this.raise = 1;
+    this.at = new THREE.Vector3();
     this.flashT = 0;
   }
 
@@ -175,6 +182,24 @@ export class Viewmodel {
     this.sprint = damp(this.sprint, s.sprinting ? 1 : 0, 10, dt);
     this.land = damp(this.land, 0, 7, dt);
 
+    // A jump in position means a fresh spawn: bring the gun up again.
+    if (Math.hypot(s.pos.x - this.at.x, s.pos.z - this.at.z) > 3) {
+      this.raise = 1;
+      this.fall = 0;
+    }
+    this.at.copy(s.pos);
+    this.raise = damp(this.raise, 0, 7, dt);
+
+    // Speed to the wearer's right.
+    const side = s.vel.x * Math.cos(s.yaw) - s.vel.z * Math.sin(s.yaw);
+    this.lean = damp(this.lean, clamp(side / 6, -1, 1), 8, dt);
+    this.lift = damp(this.lift, s.onGround ? 0 : clamp(s.vel.y, -8, 6), 10, dt);
+    if (!s.onGround) this.fall = Math.min(this.fall, s.vel.y);
+    else {
+      if (this.fall < -3.5) this.land = Math.min(1.3, -this.fall / 8);
+      this.fall = 0;
+    }
+
     const steady = 1 - ads * 0.88;
     const bobX = Math.sin(this.bob) * 0.016 * this.bobAmp * steady;
     const bobY = -Math.abs(Math.cos(this.bob)) * 0.016 * this.bobAmp * steady;
@@ -189,6 +214,14 @@ export class Viewmodel {
     let rx = this.kickRot * 0.075 * (1 - ads * 0.8) + this.sway.y * 0.8 * steady;
     let ry = this.sway.x * 1.2 * steady;
     let rz = -this.sway.x * 1.4 * steady - (s.sliding > 0 ? 0.28 * steady : 0);
+
+    // Weight: trail a sidestep, hang back on the way up and float on the way down.
+    x -= this.lean * 0.012 * steady;
+    rz -= this.lean * 0.075 * steady;
+    y -= this.lift * 0.0045 * steady;
+    rx += (this.lift * 0.012 - this.land * 0.09) * steady;
+    y -= this.raise * 0.26;
+    rx -= this.raise * 0.9;
 
     // Sprint pose.
     x -= this.sprint * 0.05;

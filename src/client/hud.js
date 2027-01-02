@@ -23,10 +23,10 @@ function zonePath(g, b) {
 }
 
 // A blue circle under you and your squad, a red one under every enemy.
-function soldierZones(g, soldiers, team) {
+function soldierZones(g, soldiers, team, near = null, reach = 0) {
   g.lineWidth = 0.25;
   for (const s of soldiers) {
-    if (!s.alive) continue;
+    if (!s.alive || (near && Math.max(Math.abs(s.pos.x - near.x), Math.abs(s.pos.z - near.z)) > reach)) continue;
     g.fillStyle = g.strokeStyle = s.team === team ? BLUE : RED;
     g.beginPath();
     g.arc(s.pos.x, s.pos.z, ZONE_DIAMETER / 2, 0, Math.PI * 2);
@@ -55,6 +55,17 @@ function arrow(g, s, color, size = 1) {
   g.restore();
 }
 const $ = (id) => document.getElementById(id);
+const DISPLAY = '"Barlow Condensed", "Arial Narrow", system-ui, sans-serif';
+
+// A small kick given to a readout when it changes.
+const KICKS = {
+  'score-us': [[{ transform: 'scale(1.4)' }, { transform: 'none' }], 260],
+  'score-them': [[{ transform: 'scale(1.4)' }, { transform: 'none' }], 260],
+  mag: [[{ transform: 'translateY(-3px) scale(1.1)' }, { transform: 'none' }], 90],
+  reserve: [[{ transform: 'scale(1.25)' }, { transform: 'none' }], 200],
+  wname: [[{ opacity: 0, transform: 'translateX(14px)' }, { opacity: 1, transform: 'none' }], 220],
+  hp: [[{ transform: 'translateX(-4px)' }, { transform: 'translateX(3px)' }, { transform: 'none' }], 160],
+};
 export const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 
 const WEAPON_NAMES = { knife: 'Knife', frag: 'Frag', barrage: 'Mortar' };
@@ -102,7 +113,7 @@ export class Hud {
   }
 
   resize() {
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const dpr = Math.min(1.5, window.devicePixelRatio || 1);
     this.w = window.innerWidth;
     this.h = window.innerHeight;
     this.canvas.width = this.w * dpr;
@@ -122,11 +133,16 @@ export class Hud {
     this.xpT = 0;
     this.cache = {};
     this.bannerT = 0;
+    this.radarT = 0;
+    this.radarAge = 0;
+    this.inSight = new Map();
+    this.clock = 0;
     $('feed').innerHTML = '';
     $('medals').innerHTML = '';
     $('xp').textContent = '';
     $('radio').innerHTML = '';
     $('banner').className = '';
+    $('intro').className = '';
     $('death').hidden = true;
     $('scoreboard').hidden = true;
     this.closeMap();
@@ -167,9 +183,28 @@ export class Hud {
   }
 
   set(id, value) {
-    if (this.cache[id] === value) return;
+    const before = this.cache[id];
+    if (before === value) return;
     this.cache[id] = value;
-    $(id).innerHTML = value;
+    const el = $(id);
+    el.innerHTML = value;
+    // Health only flinches when it drops.
+    const kick = KICKS[id];
+    if (kick && before !== undefined && (id !== 'hp' || Number(value) < Number(before))) el.animate?.(kick[0], { duration: kick[1], easing: 'ease-out' });
+  }
+
+  // The card that says where you have landed.
+  intro(title, sub, goal) {
+    const el = $('intro');
+    el.innerHTML = `<small>Deploying</small><b>${esc(title)}</b><span>${esc(sub)}</span><p>${esc(goal)}</p>`;
+    this.replay(el, 'on');
+  }
+
+  // Runs an element's CSS animation from the start again.
+  replay(el, name) {
+    el.className = '';
+    void el.offsetWidth;
+    el.className = name;
   }
 
   // Dragging on the full map marks out a battle zone.
@@ -296,7 +331,7 @@ export class Hud {
     const px = 1 / scale;
     g.textAlign = 'center';
     g.textBaseline = 'middle';
-    g.font = `bold ${13 * px}px system-ui, sans-serif`;
+    g.font = `800 ${15 * px}px ${DISPLAY}`;
     for (const z of match.mode.zones) {
       g.strokeStyle = g.fillStyle = z.owner < 0 ? '#fff' : z.owner === me.team ? BLUE : RED;
       g.lineWidth = 2 * px;
@@ -343,6 +378,7 @@ export class Hud {
     const feed = $('feed');
     feed.prepend(row);
     while (feed.children.length > 5) feed.lastChild.remove();
+    setTimeout(() => row.classList.add('out'), 5600);
     setTimeout(() => row.remove(), 6000);
   }
 
@@ -368,7 +404,7 @@ export class Hud {
   banner(title, sub = '', tone = '', seconds = 2.2) {
     const el = $('banner');
     el.innerHTML = `<b>${esc(title)}</b><span>${esc(sub)}</span>`;
-    el.className = `on ${tone}`;
+    this.replay(el, `on ${tone}`);
     this.bannerT = seconds;
   }
 
@@ -408,6 +444,7 @@ export class Hud {
     const g = this.g;
     const { w, h } = this;
     g.clearRect(0, 0, w, h);
+    this.clock += dt;
     const mode = match.mode;
     const team = me.team;
     const viewer = spectating || me;
@@ -432,6 +469,7 @@ export class Hud {
     const hp = Math.max(0, Math.ceil(viewer.hp));
     this.set('hp', String(hp));
     $('hpfill').style.width = `${hp}%`;
+    $('hpghost').style.width = `${hp}%`;
     $('hpfill').classList.toggle('low', hp < 40);
     $('armorfill').style.width = `${Math.max(0, viewer.armor)}%`;
     const weapon = viewer.weapons?.[viewer.current];
@@ -439,7 +477,10 @@ export class Hud {
       this.set('wname', esc(weapon.def.name));
       this.set('mag', String(weapon.mag));
       this.set('reserve', String(weapon.reserve));
-      $('mag').classList.toggle('low', weapon.mag <= weapon.def.mag * 0.25);
+      const low = weapon.mag <= weapon.def.mag * 0.25;
+      $('mag').classList.toggle('low', low);
+      $('ammobar').classList.toggle('low', low);
+      $('ammobar').firstElementChild.style.width = `${Math.min(100, (weapon.mag / weapon.def.mag) * 100)}%`;
       const tac = viewer.loadout.tactical;
       this.set('kit', `<span>G · Frag ×${viewer.grenades}</span><span>Q · ${tac === 'smoke' ? 'Smoke' : 'Flash'} ×${viewer.tacticals}</span>`);
       let hint = '';
@@ -450,11 +491,11 @@ export class Hud {
       const canTake = !!drop && !viewer.weapons.some((w) => w.def.id === drop.weapon);
       document.body.classList.toggle('can-take', canTake);
       if (canTake) hint = `${document.body.classList.contains('touch') ? 'Take' : 'E · Pick up'} ${weaponName(drop.weapon)}`;
-      this.set('hint', hint);
+      this.set('hint', viewer.alive ? hint : '');
     }
     this.set('streaks', STREAKS.map((s, i) => {
       const ready = me.rewards?.has(s.id);
-      return `<div class="${ready ? 'ready' : ''}"><kbd>${i + 3}</kbd>${esc(s.name)}<small>${ready ? 'READY' : `${Math.min(me.streak, s.kills)}/${s.kills}`}</small></div>`;
+      return `<div class="${ready ? 'ready' : ''}" style="--p:${ready ? 1 : Math.min(me.streak, s.kills) / s.kills}"><kbd>${i + 3}</kbd>${esc(s.name)}<small>${ready ? 'READY' : `${Math.min(me.streak, s.kills)}/${s.kills}`}</small></div>`;
     }).join(''));
     this.set('order', order === 'follow' ? 'Squad: on me' : order === 'hold' ? 'Squad: hold position' : 'Squad: free');
     this.set('fps', this.settings.showFps ? `${fps} fps` : '');
@@ -484,11 +525,11 @@ export class Hud {
       g.fill();
       g.stroke();
       g.fillStyle = YELLOW;
-      g.font = 'bold 15px system-ui, sans-serif';
+      g.font = `800 17px ${DISPLAY}`;
       g.textAlign = 'center';
       g.textBaseline = 'middle';
       g.fillText('!', x, y + 3);
-      g.font = 'bold 11px system-ui, sans-serif';
+      g.font = `700 13px ${DISPLAY}`;
       g.fillText(`FIGHT ${Math.round(Math.hypot(b.x1 - viewer.pos.x, b.z1 - viewer.pos.z))}m`, x, y + 25);
       // Which way it is going.
       if (b.progress) {
@@ -529,11 +570,11 @@ export class Hud {
         g.stroke();
       }
       g.fillStyle = color;
-      g.font = 'bold 14px system-ui, sans-serif';
+      g.font = `800 16px ${DISPLAY}`;
       g.textAlign = 'center';
       g.textBaseline = 'middle';
       g.fillText(z.name, x, y + 1);
-      g.font = '11px system-ui, sans-serif';
+      g.font = `600 13px ${DISPLAY}`;
       g.fillText(`${Math.round(Math.hypot(z.x - viewer.pos.x, z.z - viewer.pos.z))}m`, x, y + 28);
       g.globalAlpha = 1;
     }
@@ -547,9 +588,15 @@ export class Hud {
       if (match.teamSize > 10 && dist3(viewer.pos, s.pos) > 30) continue;
       const p = this.project(camera, s.pos.x, s.pos.y + s.height + 0.35, s.pos.z);
       if (p.behind) continue;
-      g.globalAlpha = match.world.lineOfSight(viewer.eye(), s.chest()) ? 0.95 : 0.45;
+      // Whether a wall is in the way is looked into a few times a second.
+      let sight = this.inSight.get(s.id);
+      if (!sight || this.clock - sight.at > 0.2) {
+        sight = { at: this.clock + Math.random() * 0.05, clear: match.world.lineOfSight(viewer.eye(), s.chest()) };
+        this.inSight.set(s.id, sight);
+      }
+      g.globalAlpha = sight.clear ? 0.95 : 0.45;
       g.fillStyle = BLUE;
-      g.font = '600 12px system-ui, sans-serif';
+      g.font = `600 14px ${DISPLAY}`;
       g.fillText(s.name, p.x, p.y - 8);
       g.beginPath();
       g.moveTo(p.x - 5, p.y - 4);
@@ -592,7 +639,8 @@ export class Hud {
     // Hit marker.
     this.hit.t -= dt;
     if (this.hit.t > 0) {
-      const size = this.hit.kill ? 15 : 11;
+      const fresh = Math.max(0, this.hit.t / (this.hit.kill ? 0.45 : 0.2) - 0.55) / 0.45;
+      const size = (this.hit.kill ? 15 : 11) * (1 + fresh * 0.6);
       g.strokeStyle = this.hit.kill ? '#ff3b30' : this.hit.head ? '#ffd23f' : '#ffffff';
       g.lineWidth = this.hit.kill ? 3 : 2;
       g.beginPath();
@@ -626,7 +674,7 @@ export class Hud {
       g.arc(x, y, 13, 0, Math.PI * 2);
       g.fill();
       g.fillStyle = '#1a1206';
-      g.font = 'bold 16px system-ui, sans-serif';
+      g.font = `800 18px ${DISPLAY}`;
       g.textAlign = 'center';
       g.textBaseline = 'middle';
       g.fillText('!', x, y + 1);
@@ -661,7 +709,14 @@ export class Hud {
     this.bannerT -= dt;
     if (this.bannerT <= 0) $('banner').className = '';
 
-    this.drawRadar(dt, match, viewer, yaw);
+    // The radar need not be redrawn on every frame.
+    this.radarT -= dt;
+    this.radarAge += dt;
+    if (this.radarT <= 0) {
+      this.drawRadar(this.radarAge, match, viewer, yaw);
+      this.radarT = 1 / 24;
+      this.radarAge = 0;
+    }
     this.drawFullMap(dt, match, viewer);
   }
 
@@ -713,9 +768,12 @@ export class Hud {
     // With the zone map on, everyone has a circle and an arrow. Without it,
     // enemies show only when a sweep or their own gunfire gives them away.
     const zones = this.settings.zoneMap;
-    if (zones) soldierZones(g, match.soldiers, me.team);
+    // How far from the viewer anything can still be inside the round radar.
+    const reach = (c / zoom) * 1.1 + ZONE_DIAMETER;
+    if (zones) soldierZones(g, match.soldiers, me.team, me.pos, reach);
     for (const s of match.soldiers) {
       if (!s.alive || s === me) continue;
+      if (Math.abs(s.pos.x - me.pos.x) > reach || Math.abs(s.pos.z - me.pos.z) > reach) continue;
       if (zones) arrow(g, s, '#fff');
       else if (s.team === me.team) arrow(g, s, BLUE);
       else if (match.recon[me.team] > 0 && s.perk !== 'ghost') arrow(g, s, RED);
@@ -747,7 +805,7 @@ export class Hud {
     const nx = c + Math.sin(yaw) * (c - 11);
     const ny = c - Math.cos(yaw) * (c - 11);
     g.fillStyle = '#ffd23f';
-    g.font = 'bold 12px system-ui, sans-serif';
+    g.font = `800 14px ${DISPLAY}`;
     g.textAlign = 'center';
     g.textBaseline = 'middle';
     g.fillText('N', nx, ny);

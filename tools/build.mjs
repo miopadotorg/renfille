@@ -26,7 +26,17 @@ const js = await bundle('src/client/main.js', { __WORKER__: JSON.stringify(worke
 
 const license = (await read('node_modules/three/LICENSE')).trim().replace(/\*\//g, '* /');
 const code = `/*! Includes three.js (https://threejs.org)\n${license}\n*/\n${js}`.replace(/<\/script/gi, '<\\/script');
-const css = await read('src/client/style.css');
+// The two typefaces travel inside the page too, so it also reads right offline.
+const FACES = [['Barlow', 'barlow', [400, 600]], ['Barlow Condensed', 'barlow-condensed', [600, 700, 800]]];
+const fonts = [];
+for (const [family, name, weights] of FACES) {
+  for (const weight of weights) {
+    const file = await readFile(new URL(`node_modules/@fontsource/${name}/files/${name}-latin-${weight}-normal.woff2`, root));
+    fonts.push(`@font-face{font-family:'${family}';font-weight:${weight};font-display:swap;src:url(data:font/woff2;base64,${file.toString('base64')}) format('woff2')}`);
+  }
+}
+const notice = (await read('node_modules/@fontsource/barlow/LICENSE')).trim().replace(/\*\//g, '* /');
+const css = `/*! Barlow typefaces\n${notice}\n*/\n${fonts.join('')}\n${await read('src/client/style.css')}`;
 const html = (await read('src/client/template.html'))
   .replace('/*CSS*/', () => css)
   .replace('/*BUNDLE*/', () => code);

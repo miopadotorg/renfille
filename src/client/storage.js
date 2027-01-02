@@ -26,7 +26,8 @@ export const store = {
   choice: { ...DEFAULT_CHOICE, mapSeed: 1 + Math.floor(Math.random() * 99999), ...saved.choice },
   career: { ...EMPTY_CAREER, ...saved.career },
   touchTuned: !!saved.touchTuned,
-  autoLevel: saved.autoLevel,
+  // Named anew so that a level remembered under the old, heavier rules is dropped.
+  gfxLevel: saved.gfxLevel,
 };
 
 export function save() {

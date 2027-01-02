@@ -122,7 +122,9 @@ standing in the open 20 m away is typically shot at after this long:
   trees
 - Ambient occlusion, bloom, sun shafts, lens flare and motion blur
 
-Auto starts at Ultra (High on phones) and steps down if the frame rate drops.
+Graphics can be chosen beside the Deploy button. Auto picks a starting level
+from the graphics card's name (never Ultra) and steps down if the frame rate
+drops. Choose Low if the game still lags.
 
 | Level | What it draws | Textures |
 | --- | --- | --- |
@@ -155,6 +157,16 @@ photographs.
 - **Big battles:** on Open World, far-off soldiers are drawn as simple figures,
   bots think less often the further they are from you, and distant sounds are
   thinned out
+
+## Interface and animation
+
+- One design throughout the menus and the match screen, set in Barlow, which is
+  built into the page
+- The menu, kill feed, banners, medals, scores and end screen move into place
+- The weapon rises when you spawn, trails a sidestep and takes the weight of a
+  jump and a landing; the view rolls and dips a little with it
+- Soldiers' knees give way before they fall, and they fall where there is room
+- A system setting for reduced motion turns the interface animation off
 
 ## Controls
 
@@ -220,4 +232,6 @@ node tools/sim.mjs all all regular 1
 
 Surfaces and skies are by [Poly Haven](https://polyhaven.com), CC0; the full list
 is in [`public/assets/v1/CREDITS.md`](public/assets/v1/CREDITS.md). Rendering by
-[three.js](https://threejs.org) (MIT licence, included in the built file).
+[three.js](https://threejs.org) (MIT licence, included in the built file). The
+typefaces are [Barlow](https://github.com/jpt/barlow) by The Barlow Project
+Authors (SIL Open Font Licence 1.1, included in the built file).

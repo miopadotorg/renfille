@@ -9,6 +9,8 @@ export class Audio {
     this.buffers = {};
     this.musicTimer = null;
     this.ambient = null;
+    // When each sound was last started.
+    this.started = new Map();
   }
 
   // Must be called from a user gesture.
@@ -170,8 +172,15 @@ export class Audio {
     const ctx = this.ctx;
     if (!ctx || !this.buffers[name] || ctx.state !== 'running') return;
     const far = at && this.listenerPos ? Math.hypot(at.x - this.listenerPos.x, at.z - this.listenerPos.z) : 0;
-    // In a big battle the distant racket is thinned out before the near.
-    if (at && (far > 130 || (this.voices > 22 && far > 18) || this.voices > 48)) return;
+    // In a big battle the distant racket is thinned out before the near, and
+    // a sound just started is not started again on top of itself.
+    const voices = this.voices || 0;
+    if (at) {
+      if (far > 130 || (voices > 10 && far > 18) || voices > 24) return;
+      const last = this.started.get(name);
+      if (far > 6 && last !== undefined && ctx.currentTime - last < 0.035) return;
+      this.started.set(name, ctx.currentTime);
+    }
     const src = ctx.createBufferSource();
     this.voices = (this.voices || 0) + 1;
     src.onended = () => this.voices--;
@@ -187,7 +196,8 @@ export class Audio {
       lp.frequency.value = muffled ? 700 : Math.max(1200, 18000 - d * 320);
       if (muffled) gain.gain.value = volume * 0.6;
       const p = ctx.createPanner();
-      p.panningModel = this.settings.hrtf && far < 35 ? 'HRTF' : 'equalpower';
+      // The costly headphone filter is kept for what is close.
+      p.panningModel = this.settings.hrtf && far < 14 && voices < 10 ? 'HRTF' : 'equalpower';
       p.distanceModel = 'inverse';
       p.refDistance = 4;
       p.rolloffFactor = 0.9;

@@ -150,7 +150,7 @@ export class Post {
   constructor(renderer, level) {
     this.renderer = renderer;
     this.level = level;
-    const samples = level === 'medium' ? 2 : 4;
+    const samples = level === 'ultra' ? 4 : 2;
     const hdr = { type: THREE.HalfFloatType, samples };
     this.world = new THREE.WebGLRenderTarget(1, 1, hdr);
     this.world.depthTexture = new THREE.DepthTexture(1, 1);

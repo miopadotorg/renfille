@@ -14,8 +14,18 @@ export function wrapAngle(a) {
 
 export const v3 = (x = 0, y = 0, z = 0) => ({ x, y, z });
 export const copy3 = (v) => ({ x: v.x, y: v.y, z: v.z });
-export const dist2D = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
-export const dist3 = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+// Written out: Math.hypot is several times slower, and these run very often.
+export const dist2D = (a, b) => {
+  const x = a.x - b.x;
+  const z = a.z - b.z;
+  return Math.sqrt(x * x + z * z);
+};
+export const dist3 = (a, b) => {
+  const x = a.x - b.x;
+  const y = a.y - b.y;
+  const z = a.z - b.z;
+  return Math.sqrt(x * x + y * y + z * z);
+};
 
 // yaw 0 looks down -Z, positive yaw turns left, positive pitch looks up.
 export function dirFromAngles(yaw, pitch) {

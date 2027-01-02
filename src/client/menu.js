@@ -9,6 +9,33 @@ import { esc, scoreboardHtml } from './hud.js';
 
 const $ = (id) => document.getElementById(id);
 
+const LOGO = '<svg viewBox="0 0 48 48" aria-hidden="true"><g class="ring" fill="none" stroke="#3fc8ff" stroke-width="2.5"><path d="M24 7a17 17 0 0 1 17 17"/><path d="M24 41A17 17 0 0 1 7 24"/></g><path d="M24 2v12M24 34v12M2 24h12M34 24h12" stroke="#ff6a2b" stroke-width="3"/><path d="M24 18l6 6-6 6-6-6z" fill="#eef3f9"/></svg>';
+const icon = (paths) => `<svg viewBox="0 0 24 24" aria-hidden="true">${paths}</svg>`;
+const MODE_ICONS = {
+  tdm: icon('<circle cx="12" cy="12" r="7"/><path d="M12 2v6M12 16v6M2 12h6M16 12h6"/>'),
+  dom: icon('<path d="M6 22V3h11l-2.5 4.5L17 12H6"/>'),
+  hill: icon('<path d="M12 2l9 5v10l-9 5-9-5V7z"/><circle cx="12" cy="12" r="3"/>'),
+  elim: icon('<path d="M12 2l8 3v6c0 5-3.4 9-8 11-4.6-2-8-6-8-11V5z"/><path d="M9 9l6 6M15 9l-6 6"/>'),
+};
+const GRAPHICS = [['auto', 'Auto'], ['low', 'Low (fastest)'], ['medium', 'Medium'], ['high', 'High'], ['ultra', 'Ultra']];
+const TABS = [['play', 'Play'], ['loadout', 'Loadout'], ['settings', 'Settings'], ['controls', 'Controls'], ['career', 'Career']];
+
+// Runs the numbers marked data-count up from nothing.
+function countUp(root) {
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  for (const el of root.querySelectorAll('[data-count]')) {
+    const to = Number(el.dataset.count);
+    const t0 = performance.now();
+    const step = (now) => {
+      const k = Math.min(1, Math.max(0, (now - t0) / 900));
+      el.textContent = Math.round(to * (1 - (1 - k) ** 3));
+      if (k < 1 && el.isConnected) requestAnimationFrame(step);
+    };
+    el.textContent = '0';
+    requestAnimationFrame(step);
+  }
+}
+
 function thumbnail(id, seed) {
   const map = MAPS[id](seed);
   const s = 4;
@@ -75,6 +102,8 @@ export class Menu {
   constructor(actions) {
     this.actions = actions;
     this.tab = 'play';
+    // The tab on screen, so that only a change of tab is animated.
+    this.shown = null;
     this.thumbs = Object.fromEntries(MAP_LIST.filter((m) => !SEEDED.has(m.id)).map((m) => [m.id, thumbnail(m.id)]));
     this.arenas = new Map();
     document.addEventListener('click', (e) => this.click(e));
@@ -153,6 +182,8 @@ export class Menu {
     const field = SETTINGS_FORM.find((f) => f.key === key);
     if (out && field?.fmt) out.textContent = field.fmt(value);
     this.actions.settingsChanged(key);
+    // The box beside Deploy says what is running.
+    if (key === 'quality' && !$('menu').hidden) this.renderMain();
   }
 
   settingsHtml() {
@@ -190,8 +221,9 @@ export class Menu {
 
   playHtml() {
     const c = store.choice;
-    const modes = MODES.map((m) => `<button class="card ${c.mode === m.id ? 'on' : ''}" data-do="choose" data-key="mode" data-value="${m.id}"><b>${m.name}</b><small>${m.desc}</small></button>`).join('');
-    const maps = MAP_LIST.map((m) => `<button class="card map ${c.map === m.id ? 'on' : ''}" data-do="choose" data-key="map" data-value="${m.id}"><img src="${SEEDED.has(m.id) ? this.arena(m.id).thumb : this.thumbs[m.id]}" alt=""><b>${m.name}</b><small>${m.desc}</small></button>`).join('');
+    const modes = MODES.map((m) => `<button class="card mode ${c.mode === m.id ? 'on' : ''}" data-do="choose" data-key="mode" data-value="${m.id}">${MODE_ICONS[m.id] || ''}<b>${m.name}</b><small>${m.desc}</small></button>`).join('');
+    const maps = MAP_LIST.map((m) => `<button class="card map ${c.map === m.id ? 'on' : ''}" data-do="choose" data-key="map" data-value="${m.id}"><span class="shot"><img src="${SEEDED.has(m.id) ? this.arena(m.id).thumb : this.thumbs[m.id]}" alt=""></span><b>${m.name}</b></button>`).join('');
+    const about = MAP_LIST.find((m) => m.id === c.map).desc;
     const seedRow = SEEDED.has(c.map)
       ? `<div class="seed"><b>${this.arena(c.map).name}</b><label>Seed <input type="number" data-seed value="${c.mapSeed}" min="0" max="999999"></label><button data-do="reroll">New arena</button></div>`
       : '';
@@ -205,17 +237,25 @@ export class Menu {
     }
     return `<h3>Mode</h3><div class="grid modes">${modes}</div>
       <h3>Team size</h3>${this.chips('teamSize', [['random', 'Random'], ...sizes.map((n) => [String(n), `${n}v${n}`])])}
-      <h3>Map</h3><div class="grid maps">${maps}</div>${seedRow}
+      <h3>Map</h3><div class="grid maps">${maps}</div><p class="note">${about}</p>${seedRow}
       <div class="row">
         <div><h3>Enemy bots</h3>${this.chips('difficulty', skills)}</div>
         <div><h3>Your squad</h3>${this.chips('ally', [['match', 'Same'], ...skills])}</div>
-      </div>
-      <button class="start" data-do="start">Deploy<small>${c.teamSize === 'random' ? `Random size, up to ${most} v ${most}` : `${c.teamSize} v ${c.teamSize}`} · ${MODES.find((m) => m.id === c.mode).name} · ${this.mapName()} · ${WEAPONS[c.primary].name}</small></button>`;
+      </div>`;
+  }
+
+  // Graphics sit beside Deploy, where someone whose game lags will find them.
+  graphicsHtml() {
+    const chosen = store.settings.quality;
+    const { running, fps } = this.actions.graphics();
+    const name = running[0].toUpperCase() + running.slice(1);
+    const options = GRAPHICS.map(([id, label]) => `<option value="${id}" ${chosen === id ? 'selected' : ''}>${id === 'auto' && chosen === 'auto' ? `Auto · ${name}` : label}</option>`).join('');
+    return `<label class="gfx" title="Lagging? Pick Low."><span>Graphics${fps ? ` · ${fps} fps` : ''}</span><select data-setting="quality">${options}</select></label>`;
   }
 
   loadoutHtml() {
     const c = store.choice;
-    const bar = (label, v) => `<i><em>${label}</em><span style="width:${Math.round(Math.max(0.06, Math.min(1, v)) * 100)}%"></span></i>`;
+    const bar = (label, v) => `<i><em>${label}</em><s><span style="width:${Math.round(Math.max(0.06, Math.min(1, v)) * 100)}%"></span></s></i>`;
     const guns = PRIMARIES.map((id) => {
       const w = fitWeapon(id, c.attach[id]);
       return `<button class="card gun ${c.primary === id ? 'on' : ''}" data-do="choose" data-key="primary" data-value="${id}"><b>${w.name}</b><small>${w.cls}</small>
@@ -254,16 +294,24 @@ export class Menu {
 
   renderMain() {
     const l = levelInfo(store.career.xp);
-    const tabs = [['play', 'Play'], ['loadout', 'Loadout'], ['settings', 'Settings'], ['controls', 'Controls'], ['career', 'Career']];
     const body = {
       play: () => this.playHtml(), loadout: () => this.loadoutHtml(), settings: () => this.settingsHtml(),
       controls: () => this.controlsHtml(), career: () => this.careerHtml(),
     }[this.tab]();
-    const scroll = $('menu-body')?.scrollTop || 0;
-    $('menu').innerHTML = `<div class="panel">
-      <header><h1>RENFILLE</h1><div class="badge">Lv ${l.level} <small>${l.rank}</small></div></header>
-      <nav>${tabs.map(([id, n]) => `<button data-do="tab" data-value="${id}" class="${this.tab === id ? 'on' : ''}">${n}</button>`).join('')}</nav>
-      <section id="menu-body">${body}</section></div>`;
+    const enter = this.shown !== this.tab;
+    const arrive = this.shown === null;
+    this.shown = this.tab;
+    const scroll = enter ? 0 : $('menu-body')?.scrollTop || 0;
+    const c = store.choice;
+    const most = MAP_LIST.find((m) => m.id === c.map)?.maxTeam || MAX_TEAM;
+    const size = c.teamSize === 'random' ? `Random size, up to ${most} v ${most}` : `${Math.min(Number(c.teamSize), most)} v ${Math.min(Number(c.teamSize), most)}`;
+    $('menu').innerHTML = `<div class="panel ${arrive ? 'arrive' : ''}">
+      <header><div class="brand">${LOGO}<div><h1>RENFILLE</h1><small>Tactical bot warfare</small></div></div>
+        <div class="badge"><div><b>${l.rank}</b><small>${l.into} / ${l.need} XP</small></div><span class="level" style="--p:${l.into / l.need}">${l.level}</span></div></header>
+      <nav>${TABS.map(([id, n]) => `<button data-do="tab" data-value="${id}" class="${this.tab === id ? 'on' : ''}">${n}</button>`).join('')}</nav>
+      <section id="menu-body" class="${enter ? 'enter' : ''}">${body}</section>
+      <footer class="deploy"><div><b>${MODES.find((m) => m.id === c.mode).name} · ${this.mapName()}</b><span>${size} · ${WEAPONS[c.primary].name} · ${SKILLS[c.difficulty].label} bots</span></div>
+        ${this.graphicsHtml()}<button class="start" data-do="start">Deploy</button></footer></div>`;
     $('menu-body').scrollTop = scroll;
   }
 
@@ -271,12 +319,13 @@ export class Menu {
     $('pause').hidden = true;
     $('end').hidden = true;
     $('menu').hidden = false;
+    this.shown = null;
     this.renderMain();
   }
 
-  renderPause(open) {
+  renderPause(open, arrive = false) {
     const scroll = $('pause').firstElementChild?.scrollTop || 0;
-    $('pause').innerHTML = `<div class="panel small">
+    $('pause').innerHTML = `<div class="panel small ${arrive ? 'arrive' : ''}">
       <h2>Paused</h2>
       <button class="start" data-do="resume">Resume</button>
       <div class="pair"><button class="ghost" data-do="start">Restart match</button><button class="ghost" data-do="quit">Main menu</button></div>
@@ -287,7 +336,7 @@ export class Menu {
   }
 
   pause() {
-    this.renderPause();
+    this.renderPause(undefined, true);
     $('pause').hidden = false;
   }
 
@@ -304,12 +353,13 @@ export class Menu {
     const b = levelInfo(after);
     $('end').innerHTML = `<div class="panel">
       <h2 class="${outcome}">${title}</h2>
-      <p class="final"><b class="ally">${match.mode.score[match.player.team]}</b> – <b class="foe">${match.mode.score[1 - match.player.team]}</b></p>
+      <p class="final"><b class="ally" data-count="${match.mode.score[match.player.team]}">${match.mode.score[match.player.team]}</b><i>–</i><b class="foe" data-count="${match.mode.score[1 - match.player.team]}">${match.mode.score[1 - match.player.team]}</b></p>
       ${match.mode.respawn ? `<p class="ground">From holding ground: <b class="ally">${match.mode.ground[match.player.team]}</b> – <b class="foe">${match.mode.ground[1 - match.player.team]}</b></p>` : ''}
       <div class="boards ${match.teamSize > 5 ? 'split' : ''}">${scoreboardHtml(match)}</div>
       <div class="rank"><b>+${gained} XP · Level ${b.level} ${esc(b.rank)}${b.level > a.level ? ' · LEVEL UP' : ''}</b>
         <div class="xpbar"><span style="width:${(b.into / b.need) * 100}%"></span></div><small>${lines.map(esc).join(' · ')}</small></div>
       <div class="pair"><button class="start" data-do="start">Play again</button><button class="ghost" data-do="quit">Main menu</button></div></div>`;
     $('end').hidden = false;
+    countUp($('end'));
   }
 }

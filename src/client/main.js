@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { Match, loadLevel } from '../sim/match.js';
 import { startPlanner } from './threads.js';
+import { startLevel, gpuName, retune } from './quality.js';
 import { MODES } from '../sim/modes.js';
 import { clamp, damp, lerp, wrapAngle, anglesTo, dist3 } from '../core/math.js';
 import { buildLevel } from './scene.js';
@@ -63,10 +64,16 @@ class Game {
     this.shake = 0;
     this.eyeY = 1.6;
     this.fps = 60;
+    // Camera lean and landing.
+    this.roll = 0;
+    this.dip = 0;
+    this.fallSpeed = 0;
+    // The frame rate of the last match, shown in the menu.
+    this.playedFps = 0;
     this.frames = 0;
     this.fpsT = 0;
     this.clock = 0;
-    this.autoLevel = clamp(store.autoLevel ?? 3, 0, 3);
+    this.autoLevel = clamp(store.gfxLevel ?? startLevel(gpuName(this.renderer.getContext())), 0, 3);
     this.sight = new Visibility();
     // Four threads that work out what the bots see and which way they walk.
     this.planner = startPlanner();
@@ -91,6 +98,7 @@ class Game {
       loadoutChanged: () => {
         if (this.match?.player) this.match.opts.loadout = this.loadout();
       },
+      graphics: () => ({ running: this.quality(), fps: this.playedFps }),
     });
 
     this.input.onAction = (a) => this.action(a);
@@ -153,7 +161,7 @@ class Game {
     if (!store.touchTuned) {
       store.touchTuned = true;
       store.settings.quality = 'auto';
-      this.autoLevel = Math.min(this.autoLevel, 2);
+      this.autoLevel = Math.min(this.autoLevel, 1);
       save();
       this.applySettings('quality');
     }
@@ -229,15 +237,15 @@ class Game {
   pixelRatio() {
     const q = this.quality();
     const dpr = window.devicePixelRatio || 1;
-    const dense = q === 'low' ? Math.min(1, dpr) * 0.75 : q === 'medium' ? 1 : Math.min(q === 'ultra' ? 1.75 : 1.5, dpr);
-    const budget = { low: 1.2e6, medium: 2.1e6, high: 3.7e6, ultra: 8.4e6 }[q];
+    const dense = q === 'low' ? Math.min(1, dpr) * 0.75 : q === 'medium' ? Math.min(1, dpr) : Math.min(q === 'ultra' ? 1.5 : 1.25, dpr);
+    const budget = { low: 1e6, medium: 1.7e6, high: 2.8e6, ultra: 6e6 }[q];
     return Math.min(dense, Math.sqrt(budget / Math.max(1, window.innerWidth * window.innerHeight)));
   }
 
   autoTune(dt) {
     const dynamic = store.settings.dynamicRes;
-    const stepDown = store.settings.quality === 'auto' && this.autoLevel > 0;
-    if ((!dynamic && !stepDown) || this.state !== 'playing' || document.hidden) return;
+    const canDrop = store.settings.quality === 'auto' && this.autoLevel > 0;
+    if ((!dynamic && !canDrop) || this.state !== 'playing' || document.hidden) return;
     // Loading stutters say nothing about how fast the machine draws.
     if (this.tune.wait > 0) {
       this.tune.wait -= dt;
@@ -245,24 +253,22 @@ class Game {
     }
     this.tune.t += dt;
     this.tune.frames++;
-    if (this.tune.t < 2.5) return;
+    if (this.tune.t < 1.2) return;
     const fps = this.tune.frames / this.tune.t;
     this.tune = { t: 0, frames: 0, wait: 0 };
-    // Fewer pixels first; only then a lower graphics level.
-    if (dynamic && fps < 50 && this.renderScale > 0.65) {
-      this.renderScale = Math.max(0.65, this.renderScale - 0.12);
-      this.resize();
-      this.tune.wait = 1;
-    } else if (dynamic && fps > 57 && this.renderScale < 1) {
-      this.renderScale = Math.min(1, this.renderScale + 0.06);
-      this.resize();
-      this.tune.wait = 1;
-    } else if (stepDown && fps < 48) {
+    const next = retune(fps, this.renderScale, { dynamic, canDrop });
+    if (next.drop) {
       this.autoLevel--;
-      store.autoLevel = this.autoLevel;
+      store.gfxLevel = this.autoLevel;
       save();
       this.applySettings('quality');
-      this.tune.wait = 2;
+      this.renderScale = next.scale;
+      this.resize();
+      this.tune.wait = 1.5;
+    } else if (next.scale !== this.renderScale) {
+      this.renderScale = next.scale;
+      this.resize();
+      this.tune.wait = 0.5;
     }
   }
 
@@ -500,7 +506,7 @@ class Game {
     const mode = MODES.find((m) => m.id === c.mode);
     const n = match.teamSize;
     const goal = mode.id === 'tdm' ? `First to ${match.mode.limit} points: kills and ground.` : mode.desc;
-    this.hud.banner(mode.name, `${n} v ${n} · ${goal}`, '', 3);
+    this.hud.intro(match.map.name, `${mode.name} · ${n} v ${n}`, goal);
     // A first look at who holds what.
     this.hud.peek(4);
     this.countdown = 4;
@@ -1066,10 +1072,21 @@ class Game {
         const own = viewer === me;
         const yaw = own ? this.input.yaw : viewer.yaw;
         const pitch = own ? this.input.pitch : viewer.pitch;
+        // The head rolls a little into a sidestep and dips on landing.
+        const side = viewer.vel.x * Math.cos(viewer.yaw) - viewer.vel.z * Math.sin(viewer.yaw);
+        const roll = (viewer.sliding > 0 ? 0.045 : 0) - clamp(side / 6, -1, 1) * 0.014 * (1 - viewer.adsT);
+        this.roll = damp(this.roll, roll, 10, dt);
+        if (!viewer.onGround) this.fallSpeed = Math.min(this.fallSpeed, viewer.vel.y);
+        else {
+          if (this.fallSpeed < -3.5) this.dip = Math.min(1, -this.fallSpeed / 10);
+          this.fallSpeed = 0;
+        }
+        this.dip = damp(this.dip, 0, 9, dt);
+        cam.position.y -= this.dip * 0.14;
         cam.rotation.set(
-          clamp(pitch + viewer.punchPitch, -1.55, 1.55),
+          clamp(pitch + viewer.punchPitch - this.dip * 0.035, -1.55, 1.55),
           yaw + viewer.punchYaw,
-          viewer.sliding > 0 ? 0.045 : 0,
+          this.roll,
         );
         if (viewer.adsT > 0) fov = lerp(fov, Math.min(fov, viewer.weapon.def.adsFov), viewer.adsT * viewer.adsT * (3 - 2 * viewer.adsT));
         if (viewer.sprinting) fov += 5;
@@ -1163,8 +1180,28 @@ class Game {
     corpse.dispose();
   }
 
+  // Which way a body has room to fall: away from the shot unless a wall is there.
+  fallWay(model, away) {
+    const { position: p, rotation } = model.root;
+    const yaw = away ? Math.atan2(away.x, away.z) : rotation.y;
+    let best = null;
+    let room = -1;
+    for (const turn of [0, Math.PI / 2, -Math.PI / 2, Math.PI]) {
+      const x = Math.sin(yaw + turn);
+      const z = Math.cos(yaw + turn);
+      const hit = this.match.world.raycast(p.x, p.y + 0.6, p.z, x, 0, z, 1.7);
+      const free = hit ? hit.t : 1.7;
+      if (free > room) {
+        best = { x, z };
+        room = free;
+        if (!hit) break;
+      }
+    }
+    return best;
+  }
+
   addCorpse(model, away, list) {
-    const corpse = new Corpse(model, away);
+    const corpse = new Corpse(model, this.fallWay(model, away));
     this.scene.add(corpse.group);
     list.push(corpse);
     if (list.length > (this.match.map.big ? 18 : 10)) this.removeCorpse(list.shift());
@@ -1239,6 +1276,7 @@ class Game {
     this.fpsT += dt;
     if (this.fpsT >= 0.5) {
       this.fps = Math.round(this.frames / this.fpsT);
+      if (this.state === 'playing' && !document.hidden) this.playedFps = this.fps;
       this.frames = 0;
       this.fpsT = 0;
     }
@@ -1354,7 +1392,7 @@ class Game {
       shadow.autoUpdate = q === 'ultra' && this.fps >= 55;
       shadow.needsUpdate = !shadow.map || this.frameCount++ % 2 === 0;
     }
-    this.level?.mirrors.render(r, this.scene, this.camera, q === 'ultra' ? 0.75 : q === 'high' ? 0.5 : 0);
+    this.level?.mirrors.render(r, this.scene, this.camera, q === 'ultra' ? 0.75 : q === 'high' && !this.match.map.big ? 0.5 : 0);
     if (this.post) {
       const me = this.me;
       const low = me && me.alive ? clamp((45 - me.hp) / 45, 0, 1) : 0;

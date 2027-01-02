@@ -634,6 +634,8 @@ export class SoldierModel {
 }
 
 // A falling body left behind when a soldier dies.
+const SIDEWAYS = new THREE.Vector3(1, 0, 0);
+
 export class Corpse {
   constructor(model, away) {
     // A body may be walked up to later, so it gets a middling level of detail.
@@ -667,6 +669,8 @@ export class Corpse {
     });
     this.hips = this.group.getObjectByName('hips');
     this.hipsY = this.hips.position.y;
+    this.legs = this.joints.filter((j) => /^(hip|knee)/.test(j.node.name));
+    this.bend = new THREE.Quaternion();
   }
 
   dispose() {
@@ -675,15 +679,21 @@ export class Corpse {
 
   update(dt) {
     this.t += dt;
-    const k = Math.min(1, this.t / 0.6);
-    const e = k * k * (3 - 2 * k);
+    // The knees give way first, then the body goes over, faster as it falls.
+    const k = Math.min(1, Math.max(0, this.t - 0.1) / 0.55);
+    const e = k ** 2.2;
+    const buckle = Math.sin(Math.min(1, this.t / 0.6) * Math.PI);
     // A small bounce as the body lands.
-    const bounce = this.t > 0.6 && this.t < 0.85 ? Math.sin(((this.t - 0.6) / 0.25) * Math.PI) * 0.05 : 0;
+    const bounce = this.t > 0.65 && this.t < 0.9 ? Math.sin(((this.t - 0.65) / 0.25) * Math.PI) * 0.07 : 0;
     this.body.quaternion.setFromAxisAngle(this.axis, e * 1.52 - bounce);
     this.body.position.y = e * 0.14 + bounce * 0.3;
-    this.hips.position.y = lerp(this.hipsY, 0.9, e);
+    this.hips.position.y = lerp(this.hipsY, 0.9, e) - buckle * 0.17;
     const limp = Math.min(1, this.t / 0.45);
     for (const j of this.joints) j.node.quaternion.slerpQuaternions(j.from, j.to, limp);
+    for (const j of this.legs) {
+      this.bend.setFromAxisAngle(SIDEWAYS, buckle * (j.node.name[0] === 'k' ? -1.1 : 0.55));
+      j.node.quaternion.multiply(this.bend);
+    }
     if (this.t > 5) this.group.position.y -= dt * 0.25;
     return this.t < 7;
   }

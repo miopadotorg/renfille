@@ -526,7 +526,11 @@ export class Match {
     let best = null;
     let bestD = 1.5;
     for (const d of this.drops) {
-      const dist = Math.hypot(d.x - s.pos.x, d.z - s.pos.z);
+      const dx = d.x - s.pos.x;
+      const dz = d.z - s.pos.z;
+      // Nearly every gun is nowhere near.
+      if (dx > bestD || dx < -bestD || dz > bestD || dz < -bestD) continue;
+      const dist = Math.sqrt(dx * dx + dz * dz);
       if (dist < bestD && Math.abs(d.y - s.pos.y) < 1.2) {
         best = d;
         bestD = dist;
